@@ -1,6 +1,6 @@
 ---
 name: portals-web-games
-description: Build, update, synchronize, configure, and publish browser games on Portals with the portals-web-games MCP server. Use for Portals game projects, portals.to/my-games, pushing or pulling game source, Portals SDK identity/saves/leaderboards and host UI safe areas, Portals.economy Coin microtransactions and product catalogs, Portals.net multiplayer, Portals.voice, Portals avatars, Shop wearable and emote drafts, local multiplayer tokens, and Portals AI Lab image, texture, 3D, speech, sound, or music assets.
+description: Build, update, synchronize, configure, and publish browser games on Portals with the portals-web-games MCP server. Use for Portals game projects, portals.to/my-games, pushing or pulling game source, listing media including the trailer and its loop, Portals SDK identity/saves/leaderboards and host UI safe areas, Portals.economy Coin microtransactions and product catalogs, Portals.net multiplayer, Portals.voice, Portals avatars, Shop wearable and emote drafts, local multiplayer tokens, and Portals AI Lab image, texture, 3D, speech, sound, or music assets.
 ---
 
 # Portals Web Games
@@ -39,7 +39,8 @@ For the full official documentation on one subsystem, use the dedicated skill in
 3. Implement and test the game using the bundled platform rules.
 4. Call `push_web_game_source` with the local game directory, plus the optional `tag` when the user named a label for the push. Relay the returned `share_url` — it lets anyone play the pushed draft immediately, without publishing. Leaderboards work there and in the editor preview, on a separate draft board, so a leaderboard can be tested before publishing.
 5. Use `update_web_game_settings` for publishing metadata and media (size the featured image per [Featured image](#featured-image)), including **player support** — `multiplayer` with `maxPlayers` (2–100) and `multiplayerMode` (competitive or coop) for a multiplayer game, or `multiplayer: false` for singleplayer. Publishing requires it, and parties only discover multiplayer games that declare it. Report any remaining publishing requirements returned by the tool.
-6. Publish with `publish_web_game` only when the user asks for the game to go public. Pass the `revision` from the push as `expectedRevision`. The release inherits the draft's label, so pass a `tag` here only to name that release something different.
+6. Give the game a trailer and its loop before it is published: see [Trailer and its loop](#trailer-and-its-loop).
+7. Publish with `publish_web_game` only when the user asks for the game to go public. Pass the `revision` from the push as `expectedRevision`. The release inherits the draft's label, so pass a `tag` here only to name that release something different.
 
 ### Settings-only or discovery task
 
@@ -86,6 +87,15 @@ The featured image (`featuredImagePath` on `update_web_game_settings`) is the ga
 - **Keep the subject in the center.** The hero shows it at 2:1 on tablets, which trims about 5% off the top and bottom, and the secondary Picks cards show it at 16:10, which trims about 5% off each side.
 - **Leave the bottom third and the corners quiet.** The hero lays a dark gradient over roughly the lower 45% and puts the title, creator, and play button on top of it. Cards put player-count, friend, and rating badges in their corners. Do not put the title or other important detail there, and do not bake the game's title into the image, because Portals already renders it.
 - **`generate_image` always returns a 1:1 square.** Prompt for a wide scene with the subject centered and empty margin above and below. Then crop the middle 16:9 band locally (1024×576 from the 1024px square) before passing the file. A real gameplay screenshot captured at 1920×1080 is usually sharper than a cropped generation.
+
+## Trailer and its loop
+
+A published game should have a trailer and its loop. The trailer is the one video in the gallery. Its loop is six muted seconds of it, plus a still of the first frame, which Play autoplays on the game's card; without one the card shows only the featured image.
+
+1. **Add the trailer** with `update_web_game_settings` `galleryPaths`: an MP4 (H.264) or WebM of real play, up to 100 MB, at most one video. `galleryPaths` replaces the whole gallery, so pass the screenshots again with it. A new trailer has no loop.
+2. **Add its loop** with `set_trailer_loop`. It cuts the window with ffmpeg on this machine, uploads the loop and still, and Portals checks and binds them as it does loops made in My Games. Pass `trailerPath` with the file you just uploaded to skip downloading it. If ffmpeg is missing, the tool returns the install command: tell the user rather than skipping the loop.
+3. **Choose the window.** A new trailer's window starts at 0:00 and stays where it was last set unless you pass `start` in seconds, and many trailers open on a logo, title card, menu or fade. Look at the trailer first, for example as contact sheets of a frame every two seconds, 40 seconds a sheet, read left to right: `ffmpeg -i trailer.mp4 -vf "fps=1/2,scale=320:-2,tile=5x4" sheet-%d.jpg`. Start where the game is being played, with motion that reads at card size and without sound, and avoid text-heavy moments and cuts to black. Six seconds must fit, so Portals moves a later start back.
+4. **Check it.** `list_web_games` reports `trailer_loop`: `state` is `ready` and `window` is the one you chose. A new trailer or a moved window needs `set_trailer_loop` again; calling it for a window that already has its loop changes nothing. Play shows the loop once the game is live and its listing approved (`shown_on_play`).
 
 ## Generated assets
 

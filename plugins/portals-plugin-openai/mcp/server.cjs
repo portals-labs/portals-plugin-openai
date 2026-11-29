@@ -31837,6 +31837,21 @@ async function validateAccessKey(accessKey2) {
 
 // src/arcade-client.ts
 var ARCADE_EDITOR_DRAFT_ID = "editor";
+function toWebGameTrailerLoop(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (raw.state !== "none" && raw.state !== "missing" && raw.state !== "ready") return null;
+  const text = (value) => typeof value === "string" && value ? value : null;
+  const number4 = (value) => typeof value === "number" && Number.isFinite(value) ? value : null;
+  return {
+    trailer: text(raw.trailer),
+    start: number4(raw.start) ?? 0,
+    duration: number4(raw.duration),
+    state: raw.state,
+    loop: text(raw.loop),
+    poster: text(raw.poster),
+    bytes: number4(raw.bytes)
+  };
+}
 function toWebGameSummary(game) {
   return {
     gameId: game.gameId,
@@ -31854,7 +31869,9 @@ function toWebGameSummary(game) {
     multiplayer: typeof game.multiplayer === "boolean" ? game.multiplayer : null,
     maxPlayers: typeof game.maxPlayers === "number" ? game.maxPlayers : null,
     multiplayerMode: game.multiplayerMode === "competitive" || game.multiplayerMode === "coop" ? game.multiplayerMode : null,
-    updatedAtMs: game.updatedAtMs ?? null
+    updatedAtMs: game.updatedAtMs ?? null,
+    trailerLoop: toWebGameTrailerLoop(game.trailerLoop),
+    loopOnPlay: typeof game.loop === "string" && game.loop.length > 0
   };
 }
 function editorUrl(gameId) {
@@ -31866,6 +31883,18 @@ function playUrl(slug) {
 function sdkUrl() {
   return `${API_BASE}/portals-sdk/sdk.js`;
 }
+var ArcadeApiError = class extends Error {
+  constructor(message, code, status, serverMessage) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.serverMessage = serverMessage;
+    this.name = "ArcadeApiError";
+  }
+  code;
+  status;
+  serverMessage;
+};
 async function arcadeRequest(path, init) {
   const res = await fetch(`${API_BASE}${path}`, {
     method: init.method,
@@ -31888,8 +31917,13 @@ async function arcadeRequest(path, init) {
     const code = payload?.code ?? `HTTP_${res.status}`;
     const detail = payload?.message ? `${code}: ${payload.message}` : `${code} (HTTP ${res.status})`;
     const details = Array.isArray(payload?.details) ? payload.details : [];
-    throw new Error(details.length > 0 ? `${detail}
-- ${details.join("\n- ")}` : detail);
+    throw new ArcadeApiError(
+      details.length > 0 ? `${detail}
+- ${details.join("\n- ")}` : detail,
+      code,
+      res.status,
+      typeof payload?.message === "string" ? payload.message : null
+    );
   }
   return payload.data;
 }
@@ -32082,11 +32116,55 @@ async function listWebGameChangelog(gameId) {
 async function saveWebGameChangelogDraft(input) {
   return arcadeRequest("/api/v2/arcade/changelog", { method: "POST", body: { ...input, action: "save" } });
 }
+var TRAILER_LOOP_PATH = "/api/v2/play/trailer-loop";
+async function getTrailerLoop(gameId) {
+  const view = toWebGameTrailerLoop(
+    await arcadeRequest(
+      `${TRAILER_LOOP_PATH}?runtime=hosted&id=${encodeURIComponent(gameId)}`,
+      { method: "GET" }
+    )
+  );
+  if (!view) throw new Error(`${TRAILER_LOOP_PATH} returned an unreadable trailer loop.`);
+  return view;
+}
+async function prepareTrailerLoop(gameId, trailer, start) {
+  return arcadeRequest(TRAILER_LOOP_PATH, {
+    method: "POST",
+    body: { action: "prepare", runtime: "hosted", id: gameId, trailer, start }
+  });
+}
+async function bindTrailerLoop(gameId, trailer, start, uploadId) {
+  const view = toWebGameTrailerLoop(
+    await arcadeRequest(TRAILER_LOOP_PATH, {
+      method: "PATCH",
+      body: { runtime: "hosted", id: gameId, trailer, start, uploadId }
+    })
+  );
+  if (!view) throw new Error(`${TRAILER_LOOP_PATH} returned an unreadable trailer loop.`);
+  return view;
+}
+async function uploadTrailerLoopFile(grant, bytes, filename) {
+  if (bytes.length > grant.maxBytes) {
+    throw new Error(`${filename} is ${bytes.length} bytes; Portals accepts at most ${grant.maxBytes}.`);
+  }
+  const form = new FormData();
+  for (const [key, value] of Object.entries(grant.fields)) {
+    form.append(key, value);
+  }
+  form.append("file", new Blob([new Uint8Array(bytes)], { type: grant.contentType }), filename);
+  const res = await fetch(grant.url, { method: "POST", body: form });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(
+      `Uploading ${filename} to storage failed (HTTP ${res.status}). ${body.slice(0, 300)}`.trim()
+    );
+  }
+}
 
 // src/tools.ts
 var import_node_crypto3 = require("node:crypto");
-var import_promises5 = require("node:fs/promises");
-var import_node_path6 = require("node:path");
+var import_promises7 = require("node:fs/promises");
+var import_node_path7 = require("node:path");
 
 // src/auth.ts
 var import_node_http = require("node:http");
@@ -32430,9 +32508,206 @@ function clearCredentials() {
   }
 }
 
-// src/tiktok-analytics.ts
+// src/trailer-loop.ts
+var import_node_child_process2 = require("node:child_process");
+var import_node_fs2 = require("node:fs");
 var import_promises = require("node:fs/promises");
+var import_node_os3 = require("node:os");
 var import_node_path2 = require("node:path");
+var import_node_stream = require("node:stream");
+var import_promises2 = require("node:stream/promises");
+var TRAILER_LOOP_SECONDS = 6;
+var TRAILER_LOOP_MAX_START_SECONDS = 60 * 60;
+var LOOP_SCALE_FILTER = "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,setsar=1,fps=30";
+function loopEncodeArgs(input, start, output) {
+  return [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-y",
+    "-ss",
+    String(start),
+    "-t",
+    String(TRAILER_LOOP_SECONDS),
+    "-i",
+    input,
+    "-vf",
+    LOOP_SCALE_FILTER,
+    "-c:v",
+    "libx264",
+    "-profile:v",
+    "high",
+    "-preset",
+    "slow",
+    "-crf",
+    "27",
+    "-maxrate",
+    "2200k",
+    "-bufsize",
+    "2200k",
+    "-pix_fmt",
+    "yuv420p",
+    "-an",
+    "-movflags",
+    "+faststart",
+    output
+  ];
+}
+function stillArgs(loop, output, quality = 3) {
+  return ["-hide_banner", "-loglevel", "error", "-y", "-i", loop, "-frames:v", "1", "-q:v", String(quality), output];
+}
+var STILL_QUALITIES = [3, 6, 10];
+var FFMPEG_INSTALL_LINE = "ffmpeg is not installed: install it (macOS: brew install ffmpeg; Debian or Ubuntu: sudo apt install ffmpeg; Windows: winget install Gyan.FFmpeg), then call set_trailer_loop again.";
+var TrailerLoopError = class extends Error {
+  constructor(code, message) {
+    super(message);
+    this.code = code;
+    this.name = "TrailerLoopError";
+  }
+  code;
+};
+function ffmpeg(args) {
+  return new Promise((resolve2, reject) => {
+    (0, import_node_child_process2.execFile)("ffmpeg", args, { maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (error51, _stdout, stderr) => {
+      if (!error51) return resolve2();
+      if (error51.code === "ENOENT") {
+        return reject(new TrailerLoopError("FFMPEG_NOT_FOUND", FFMPEG_INSTALL_LINE));
+      }
+      const detail = String(stderr ?? "").trim().split("\n").slice(-6).join("\n");
+      reject(new TrailerLoopError("FFMPEG_FAILED", `ffmpeg failed: ${detail || error51.message}`));
+    });
+  });
+}
+async function checkFfmpeg() {
+  await ffmpeg(["-hide_banner", "-loglevel", "error", "-version"]);
+}
+function roundLoopStart(seconds) {
+  return Math.round(seconds * 1e3) / 1e3;
+}
+function clampLoopStart(start, duration3) {
+  if (!Number.isFinite(start) || start <= 0) return 0;
+  const latest = Number.isFinite(duration3) && duration3 > TRAILER_LOOP_SECONDS ? Math.floor((duration3 - TRAILER_LOOP_SECONDS) * 1e3 + 1e-6) / 1e3 : 0;
+  return Math.min(roundLoopStart(start), latest);
+}
+function loopWindowEnd(view) {
+  const seconds = view.duration !== null ? Math.min(TRAILER_LOOP_SECONDS, view.duration) : TRAILER_LOOP_SECONDS;
+  return roundLoopStart(view.start + seconds);
+}
+var HEAD_TIMEOUT_MS = 3e4;
+var DOWNLOAD_TIMEOUT_MS = 10 * 6e4;
+async function localTrailer(trailerUrl, trailerPath) {
+  const path = (0, import_node_path2.resolve)(trailerPath.trim());
+  const info = await (0, import_promises.stat)(path).catch(() => null);
+  if (!info?.isFile()) {
+    throw new TrailerLoopError("TRAILER_FILE_NOT_FOUND", `${path} is not an existing file.`);
+  }
+  let res;
+  try {
+    res = await fetch(trailerUrl, { method: "HEAD", signal: AbortSignal.timeout(HEAD_TIMEOUT_MS) });
+  } catch (error51) {
+    throw new TrailerLoopError(
+      "TRAILER_DOWNLOAD_FAILED",
+      `Couldn't reach the game's trailer to compare it with ${path}: ${error51.message}`
+    );
+  }
+  const size = Number(res.headers.get("content-length"));
+  if (!res.ok || !Number.isSafeInteger(size) || size <= 0) {
+    throw new TrailerLoopError(
+      "TRAILER_DOWNLOAD_FAILED",
+      `Couldn't read the size of the game's trailer (HTTP ${res.status}) to compare it with ${path}.`
+    );
+  }
+  if (size !== info.size) {
+    throw new TrailerLoopError(
+      "TRAILER_FILE_MISMATCH",
+      `${path} is not the game's trailer: it is ${info.size} bytes, the trailer on Portals is ${size}.`
+    );
+  }
+  return { path, bytes: info.size, source: "local" };
+}
+async function downloadTrailer(trailerUrl, workDir) {
+  let res;
+  try {
+    res = await fetch(trailerUrl, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+  } catch (error51) {
+    throw new TrailerLoopError(
+      "TRAILER_DOWNLOAD_FAILED",
+      `Couldn't download the game's trailer: ${error51.message}`
+    );
+  }
+  if (!res.ok || !res.body) {
+    throw new TrailerLoopError(
+      "TRAILER_DOWNLOAD_FAILED",
+      `Couldn't download the game's trailer (HTTP ${res.status}).`
+    );
+  }
+  const path = (0, import_node_path2.join)(workDir, `trailer${(0, import_node_path2.extname)(new URL(trailerUrl).pathname) || ".mp4"}`);
+  try {
+    await (0, import_promises2.pipeline)(import_node_stream.Readable.fromWeb(res.body), (0, import_node_fs2.createWriteStream)(path));
+  } catch (error51) {
+    throw new TrailerLoopError(
+      "TRAILER_DOWNLOAD_FAILED",
+      `Downloading the game's trailer failed: ${error51.message}`
+    );
+  }
+  const bytes = (await (0, import_promises.stat)(path)).size;
+  const expected = Number(res.headers.get("content-length"));
+  if (Number.isSafeInteger(expected) && expected > 0 && bytes !== expected) {
+    throw new TrailerLoopError(
+      "TRAILER_DOWNLOAD_FAILED",
+      `The trailer download was cut short (${bytes} of ${expected} bytes).`
+    );
+  }
+  return { path, bytes, source: "download" };
+}
+async function setTrailerLoop(request) {
+  const current = await getTrailerLoop(request.gameId);
+  const trailer = current.trailer;
+  if (!trailer) {
+    throw new TrailerLoopError(
+      "NO_TRAILER",
+      "This game has no trailer: add a trailer first."
+    );
+  }
+  const requested = request.start === void 0 ? current.start : roundLoopStart(request.start);
+  const target = current.duration !== null ? clampLoopStart(requested, current.duration) : requested;
+  if (current.state === "ready" && target === current.start) {
+    return { made: false, view: current, trailerSource: null, stillBytes: null, encodeSeconds: null };
+  }
+  await checkFfmpeg();
+  const workDir = await (0, import_promises.mkdtemp)((0, import_node_path2.join)((0, import_node_os3.tmpdir)(), "portals-trailer-loop-"));
+  try {
+    const source = request.trailerPath ? await localTrailer(trailer, request.trailerPath) : await downloadTrailer(trailer, workDir);
+    const prepared = await prepareTrailerLoop(request.gameId, trailer, requested);
+    const loopFile = (0, import_node_path2.join)(workDir, "loop.mp4");
+    const stillFile = (0, import_node_path2.join)(workDir, "loop.jpg");
+    const began = Date.now();
+    await ffmpeg(loopEncodeArgs(source.path, prepared.start, loopFile));
+    let still = null;
+    for (const quality of STILL_QUALITIES) {
+      await ffmpeg(stillArgs(loopFile, stillFile, quality));
+      still = await (0, import_promises.readFile)(stillFile);
+      if (still.length <= prepared.still.maxBytes) break;
+    }
+    const encodeSeconds = (Date.now() - began) / 1e3;
+    await uploadTrailerLoopFile(prepared.video, await (0, import_promises.readFile)(loopFile), "loop.mp4");
+    await uploadTrailerLoopFile(prepared.still, still, "loop.jpg");
+    const view = await bindTrailerLoop(request.gameId, trailer, prepared.start, prepared.uploadId);
+    return {
+      made: true,
+      view,
+      trailerSource: source.source,
+      stillBytes: still.length,
+      encodeSeconds
+    };
+  } finally {
+    await (0, import_promises.rm)(workDir, { recursive: true, force: true });
+  }
+}
+
+// src/tiktok-analytics.ts
+var import_promises3 = require("node:fs/promises");
+var import_node_path3 = require("node:path");
 var TIKTOK_CONFIG_NAME = "tiktok-native.config.json";
 var CLIENT_KEY_RE = /^[A-Za-z0-9_-]{1,128}$/;
 var CLIENT_SECRET_RE = /^[A-Za-z0-9_-]{8,256}$/;
@@ -32446,7 +32721,7 @@ var TikTokProjectError = class extends Error {
 async function readJson(path, missing) {
   let text;
   try {
-    text = await (0, import_promises.readFile)(path, "utf8");
+    text = await (0, import_promises3.readFile)(path, "utf8");
   } catch {
     throw missing;
   }
@@ -32457,8 +32732,8 @@ async function readJson(path, missing) {
   }
 }
 async function readTikTokProject(directory) {
-  const root = (0, import_node_path2.resolve)(directory);
-  const configPath = (0, import_node_path2.join)(root, TIKTOK_CONFIG_NAME);
+  const root = (0, import_node_path3.resolve)(directory);
+  const configPath = (0, import_node_path3.join)(root, TIKTOK_CONFIG_NAME);
   const config2 = await readJson(
     configPath,
     new TikTokProjectError(
@@ -32467,7 +32742,7 @@ async function readTikTokProject(directory) {
     )
   );
   const named = typeof config2.value?.credentials === "string" ? config2.value.credentials : "tiktok.config.json";
-  const credentialsPath = (0, import_node_path2.isAbsolute)(named) ? named : (0, import_node_path2.join)(root, named);
+  const credentialsPath = (0, import_node_path3.isAbsolute)(named) ? named : (0, import_node_path3.join)(root, named);
   const credentials = await readJson(
     credentialsPath,
     new TikTokProjectError(
@@ -32517,13 +32792,13 @@ ${indent}"portals": ${inline(portals)}${empty ? "\n" : ","}`);
 async function writePortalsGameId(project, gameId) {
   const next = setPortalsGameId(project.configText, gameId);
   if (next === project.configText) return false;
-  await (0, import_promises.writeFile)(project.configPath, next);
+  await (0, import_promises3.writeFile)(project.configPath, next);
   return true;
 }
 
 // src/web-game-bundle.ts
-var import_promises2 = require("node:fs/promises");
-var import_node_path3 = require("node:path");
+var import_promises4 = require("node:fs/promises");
+var import_node_path4 = require("node:path");
 var import_node_zlib = require("node:zlib");
 var MAX_BUNDLE_FILES = 500;
 var MAX_BUNDLE_BYTES = 512 * 1024 * 1024;
@@ -32578,8 +32853,8 @@ function assetPathProblem(assetPath) {
 function resolveBundleTarget(root, assetPath) {
   const problem = assetPathProblem(assetPath);
   if (problem) throw new Error(`${assetPath}: ${problem}`);
-  const target = (0, import_node_path3.resolve)(root, assetPath);
-  const boundary = root.endsWith(import_node_path3.sep) ? root : `${root}${import_node_path3.sep}`;
+  const target = (0, import_node_path4.resolve)(root, assetPath);
+  const boundary = root.endsWith(import_node_path4.sep) ? root : `${root}${import_node_path4.sep}`;
   if (!target.startsWith(boundary)) {
     throw new Error(`${assetPath}: resolves outside the target directory`);
   }
@@ -32595,7 +32870,7 @@ async function inspectBundleSource(files) {
     if (!CODE_EXTENSIONS.test(file2.assetPath) || file2.bytes > MAX_DETECT_SOURCE_BYTES) {
       continue;
     }
-    const source = await (0, import_promises2.readFile)(file2.absolutePath, "utf8");
+    const source = await (0, import_promises4.readFile)(file2.absolutePath, "utf8");
     if (/\bPortals\s*\.\s*net\b/.test(source)) usesMultiplayer = true;
     if (DEV_TOKEN_LITERAL.test(source)) devTokenPaths.push(file2.assetPath);
   }
@@ -32607,10 +32882,10 @@ async function scanWebGameDirectory(rootDir) {
   const errors = [];
   let totalBytes = 0;
   async function walk(dir) {
-    const entries = await (0, import_promises2.readdir)(dir, { withFileTypes: true });
+    const entries = await (0, import_promises4.readdir)(dir, { withFileTypes: true });
     for (const entry of entries) {
-      const absolutePath = (0, import_node_path3.join)(dir, entry.name);
-      const assetPath = (0, import_node_path3.relative)(rootDir, absolutePath).split(import_node_path3.sep).join("/");
+      const absolutePath = (0, import_node_path4.join)(dir, entry.name);
+      const assetPath = (0, import_node_path4.relative)(rootDir, absolutePath).split(import_node_path4.sep).join("/");
       if (entry.isDirectory()) {
         if (SKIPPED_DIRECTORIES.has(entry.name) || MANAGED_PATHS.has(assetPath)) {
           skipped.push(`${assetPath}/`);
@@ -32632,7 +32907,7 @@ async function scanWebGameDirectory(rootDir) {
         errors.push(`${assetPath}: ${problem}`);
         continue;
       }
-      const info = await (0, import_promises2.stat)(absolutePath);
+      const info = await (0, import_promises4.stat)(absolutePath);
       if (info.size > MAX_FILE_BYTES) {
         errors.push(
           `${assetPath}: ${info.size} bytes exceeds the per-file limit of ${MAX_FILE_BYTES}`
@@ -32696,7 +32971,7 @@ async function createZipArchive(files) {
   const centralParts = [];
   let offset = 0;
   for (const file2 of files) {
-    const contents = await (0, import_promises2.readFile)(file2.absolutePath);
+    const contents = await (0, import_promises4.readFile)(file2.absolutePath);
     const deflated = (0, import_node_zlib.deflateRawSync)(contents, { level: 9 });
     const stored = deflated.length >= contents.length;
     const payload = stored ? contents : deflated;
@@ -33108,8 +33383,8 @@ async function listOwnedMarketplaceItems() {
 }
 
 // src/generated-asset.ts
-var import_promises3 = require("node:fs/promises");
-var import_node_path4 = require("node:path");
+var import_promises5 = require("node:fs/promises");
+var import_node_path5 = require("node:path");
 var PORTALS_ASSET_HOSTS = /* @__PURE__ */ new Set([
   "cdn.theportal.to",
   "d365bxku1h71bo.cloudfront.net",
@@ -33146,7 +33421,7 @@ function extensionFromUrl(rawUrl) {
   } catch {
     pathname = rawUrl;
   }
-  return (0, import_node_path4.extname)(pathname).toLowerCase();
+  return (0, import_node_path5.extname)(pathname).toLowerCase();
 }
 function slugifyForFilename(text, maxLength = 40) {
   const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, maxLength).replace(/-+$/g, "");
@@ -33159,8 +33434,8 @@ async function resolveGeneratedAssetTarget(options) {
   }
   const urlExtension = options.sourceUrl ? extensionFromUrl(options.sourceUrl) : "";
   const extension = urlExtension || options.fallbackExtension || "";
-  const absoluteGiven = (0, import_node_path4.isAbsolute)(given) ? given : (0, import_node_path4.resolve)(process.cwd(), given);
-  const looksLikeDirectory = given.endsWith("/") || given.endsWith(import_node_path4.sep) || await isDirectory(absoluteGiven);
+  const absoluteGiven = (0, import_node_path5.isAbsolute)(given) ? given : (0, import_node_path5.resolve)(process.cwd(), given);
+  const looksLikeDirectory = given.endsWith("/") || given.endsWith(import_node_path5.sep) || await isDirectory(absoluteGiven);
   let absolutePath;
   if (looksLikeDirectory) {
     if (!extension) {
@@ -33169,12 +33444,12 @@ async function resolveGeneratedAssetTarget(options) {
       );
     }
     const stem = options.suggestedName.replace(/\.[A-Za-z0-9]{1,5}$/, "");
-    absolutePath = (0, import_node_path4.resolve)(absoluteGiven, `${slugifyForFilename(stem)}${extension}`);
+    absolutePath = (0, import_node_path5.resolve)(absoluteGiven, `${slugifyForFilename(stem)}${extension}`);
   } else {
-    const hasExtension = (0, import_node_path4.extname)(absoluteGiven) !== "";
+    const hasExtension = (0, import_node_path5.extname)(absoluteGiven) !== "";
     absolutePath = hasExtension ? absoluteGiven : `${absoluteGiven}${extension}`;
   }
-  const name = (0, import_node_path4.basename)(absolutePath);
+  const name = (0, import_node_path5.basename)(absolutePath);
   if (!name) {
     throw new Error(`${given} does not name a file.`);
   }
@@ -33184,7 +33459,7 @@ async function resolveGeneratedAssetTarget(options) {
       `"${name}" cannot be published in a web bundle: ${problem}. Pick a name of letters, digits, ".", "_" and "-".`
     );
   }
-  const finalExtension = (0, import_node_path4.extname)(absolutePath).toLowerCase();
+  const finalExtension = (0, import_node_path5.extname)(absolutePath).toLowerCase();
   if (!GENERATED_EXTENSIONS.has(finalExtension)) {
     throw new Error(
       `"${name}" has an unexpected file type for a generated asset \u2014 use ${[...GENERATED_EXTENSIONS].join(", ")}.`
@@ -33193,13 +33468,13 @@ async function resolveGeneratedAssetTarget(options) {
   return { absolutePath, displayPath: given };
 }
 async function isDirectory(path) {
-  const info = await (0, import_promises3.stat)(path).catch(() => null);
+  const info = await (0, import_promises5.stat)(path).catch(() => null);
   return info?.isDirectory() === true;
 }
 async function saveGeneratedAsset(sourceUrl, target, options = {}) {
   assertPortalsAssetUrl(sourceUrl);
   if (options.overwrite !== true) {
-    const existing = await (0, import_promises3.stat)(target.absolutePath).catch(() => null);
+    const existing = await (0, import_promises5.stat)(target.absolutePath).catch(() => null);
     if (existing) {
       throw new Error(
         `${target.absolutePath} already exists. Pass overwrite=true to replace it, or name a different file.`
@@ -33212,8 +33487,8 @@ async function saveGeneratedAsset(sourceUrl, target, options = {}) {
       `The generated asset is ${bytes.length} bytes, over the ${MAX_FILE_BYTES} byte per-file limit for a web bundle.`
     );
   }
-  await (0, import_promises3.mkdir)((0, import_node_path4.dirname)(target.absolutePath), { recursive: true });
-  await (0, import_promises3.writeFile)(target.absolutePath, bytes);
+  await (0, import_promises5.mkdir)((0, import_node_path5.dirname)(target.absolutePath), { recursive: true });
+  await (0, import_promises5.writeFile)(target.absolutePath, bytes);
   return { absolutePath: target.absolutePath, bytes: bytes.length, sourceUrl };
 }
 var DEFAULT_WAIT_SECONDS = 45;
@@ -33325,8 +33600,8 @@ function findAvatarItem(wardrobe, itemId) {
 
 // src/shop-draft-client.ts
 var import_node_crypto2 = require("node:crypto");
-var import_promises4 = require("node:fs/promises");
-var import_node_path5 = require("node:path");
+var import_promises6 = require("node:fs/promises");
+var import_node_path6 = require("node:path");
 var ShopDraftApiError = class extends Error {
   constructor(path, status, code, payload) {
     const message = typeof payload.message === "string" ? payload.message : "";
@@ -33402,14 +33677,14 @@ var WRONG_TYPE = {
   audio: (path) => `${path} is not an MP3. Export the sound as an MP3.`
 };
 async function uploadLocalShopFile(localPath, kind, options) {
-  const absolutePath = (0, import_node_path5.resolve)(localPath);
-  const type = CONTENT_TYPES[(0, import_node_path5.extname)(absolutePath).toLowerCase()];
+  const absolutePath = (0, import_node_path6.resolve)(localPath);
+  const type = CONTENT_TYPES[(0, import_node_path6.extname)(absolutePath).toLowerCase()];
   if (!type || type.kind !== kind) {
     throw new ShopDraftFileError("UNSUPPORTED_FILE", WRONG_TYPE[kind](localPath, options.glbAdvice));
   }
   let size;
   try {
-    const info = await (0, import_promises4.stat)(absolutePath);
+    const info = await (0, import_promises6.stat)(absolutePath);
     if (!info.isFile()) throw new Error("not a file");
     size = info.size;
   } catch {
@@ -33427,7 +33702,7 @@ async function uploadLocalShopFile(localPath, kind, options) {
     method: "POST",
     body: { kind, fileType: type.contentType, fileSize: size }
   });
-  await uploadGrantBytes(grant, await (0, import_promises4.readFile)(absolutePath), (0, import_node_path5.basename)(absolutePath));
+  await uploadGrantBytes(grant, await (0, import_promises6.readFile)(absolutePath), (0, import_node_path6.basename)(absolutePath));
   return { localPath: absolutePath, assetUrl: grant.assetUrl, bytes: size, contentType: grant.contentType };
 }
 function toShopDraft(data) {
@@ -33699,8 +33974,19 @@ function registerTools(server2) {
       max_players: game.maxPlayers,
       multiplayer_mode: game.multiplayerMode,
       updated_at_ms: game.updatedAtMs,
+      trailer_loop: describeTrailerLoop(game.trailerLoop, game.loopOnPlay),
       editor_url: editorUrl(game.gameId),
       ...game.status === "live" ? { play_url: playUrl(game.slug) } : {}
+    };
+  }
+  function describeTrailerLoop(view, onPlay) {
+    if (!view) return null;
+    return {
+      state: view.state,
+      window: view.trailer ? { start: view.start, end: loopWindowEnd(view) } : null,
+      trailer_seconds: view.duration,
+      loop_bytes: view.bytes,
+      shown_on_play: onPlay
     };
   }
   function describeWebGameSettings(game) {
@@ -33848,8 +34134,8 @@ function registerTools(server2) {
             ["Call list_web_games to find an existing gameId, or pass a title to create a project."]
           );
         }
-        const root = (0, import_node_path6.resolve)(directory.trim());
-        const rootInfo = await (0, import_promises5.stat)(root).catch(() => null);
+        const root = (0, import_node_path7.resolve)(directory.trim());
+        const rootInfo = await (0, import_promises7.stat)(root).catch(() => null);
         if (!rootInfo?.isDirectory()) {
           return errorResult(
             "push_web_game_source",
@@ -34010,8 +34296,8 @@ function registerTools(server2) {
             ["Pass the directory to write the project into."]
           );
         }
-        const root = (0, import_node_path6.resolve)(directory.trim());
-        const existing = await (0, import_promises5.stat)(root).catch(() => null);
+        const root = (0, import_node_path7.resolve)(directory.trim());
+        const existing = await (0, import_promises7.stat)(root).catch(() => null);
         if (existing && !existing.isDirectory()) {
           return errorResult(
             "pull_web_game_source",
@@ -34022,7 +34308,7 @@ function registerTools(server2) {
           );
         }
         if (existing && overwrite !== true) {
-          const entries = await (0, import_promises5.readdir)(root);
+          const entries = await (0, import_promises7.readdir)(root);
           if (entries.length > 0) {
             return errorResult(
               "pull_web_game_source",
@@ -34049,8 +34335,8 @@ function registerTools(server2) {
             while (next < targets.length) {
               const target = targets[next++];
               const contents = await fetchProjectFile(target.url, target.path);
-              await (0, import_promises5.mkdir)((0, import_node_path6.join)(target.absolutePath, ".."), { recursive: true });
-              await (0, import_promises5.writeFile)(target.absolutePath, contents);
+              await (0, import_promises7.mkdir)((0, import_node_path7.join)(target.absolutePath, ".."), { recursive: true });
+              await (0, import_promises7.writeFile)(target.absolutePath, contents);
             }
           })
         );
@@ -34237,8 +34523,8 @@ function registerTools(server2) {
     ".webm": { contentType: "video/webm", mediaType: "video" }
   };
   async function stageListingMedia(gameId, filePath, purpose) {
-    const resolved = (0, import_node_path6.resolve)(filePath.trim());
-    const media = MEDIA_CONTENT_TYPES[(0, import_node_path6.extname)(resolved).toLowerCase()];
+    const resolved = (0, import_node_path7.resolve)(filePath.trim());
+    const media = MEDIA_CONTENT_TYPES[(0, import_node_path7.extname)(resolved).toLowerCase()];
     if (!media) {
       throw new Error(
         `${resolved}: unsupported media type \u2014 use .jpg/.jpeg/.png/.webp${purpose === "gallery" ? "/.mp4/.webm" : ""}.`
@@ -34247,11 +34533,11 @@ function registerTools(server2) {
     if (purpose === "thumbnail" && media.mediaType !== "image") {
       throw new Error(`${resolved}: the featured image must be a JPEG, PNG, or WebP image.`);
     }
-    const info = await (0, import_promises5.stat)(resolved).catch(() => null);
+    const info = await (0, import_promises7.stat)(resolved).catch(() => null);
     if (!info?.isFile()) {
       throw new Error(`${resolved} is not an existing file.`);
     }
-    const bytes = await (0, import_promises5.readFile)(resolved);
+    const bytes = await (0, import_promises7.readFile)(resolved);
     const grant = await createMediaUploadUrl(gameId, media.contentType, bytes.length, purpose);
     await uploadMediaFile(grant, bytes);
     return grant;
@@ -34278,7 +34564,7 @@ function registerTools(server2) {
         ),
         removeFeaturedImage: external_exports.boolean().optional().describe("Remove the current featured image (Portals falls back to a generated one)."),
         galleryPaths: external_exports.array(external_exports.string()).optional().describe(
-          "Local paths of screenshots/trailers that REPLACE the entire gallery, in order. Up to 8 items, at most 1 video; images up to 10 MB, videos (MP4/WebM) up to 100 MB. Pass [] to clear the gallery."
+          "Local paths of screenshots/trailers that REPLACE the entire gallery, in order. Up to 8 items, at most 1 video; images up to 10 MB, videos (MP4/WebM) up to 100 MB. The video is the game's trailer: a new trailer has no loop, so call set_trailer_loop after uploading one. Pass [] to clear the gallery."
         ),
         genre: external_exports.enum([
           "action",
@@ -34451,7 +34737,8 @@ function registerTools(server2) {
           [
             ...slug !== void 0 && updated ? [`The game's link is now ${playUrl(updated.slug)}; previous links keep working as aliases.`] : [],
             ...accessMode !== void 0 || priceCents !== void 0 ? ["Pricing is stamped to the live game at publish \u2014 call publish_web_game for players to see it."] : [],
-            ...updated?.status === "live" && changedKeys.some((key) => key !== "remixable") ? ["Metadata edits on a live game re-run the automated listing review; the public listing may take a moment to reflect them."] : []
+            ...updated?.status === "live" && changedKeys.some((key) => key !== "remixable") ? ["Metadata edits on a live game re-run the automated listing review; the public listing may take a moment to reflect them."] : [],
+            ...galleryPaths !== void 0 && updated?.trailerLoop?.state === "missing" ? ["The trailer has no loop yet: call set_trailer_loop to make the six-second loop Play shows on the game's card."] : []
           ]
         );
       } catch (error51) {
@@ -34472,6 +34759,132 @@ function registerTools(server2) {
       }
     }
   );
+  function trailerTime(seconds) {
+    const minutes = Math.floor(seconds / 60);
+    const rest = Math.round((seconds - minutes * 60) * 1e3) / 1e3;
+    return `${minutes}:${rest < 10 ? "0" : ""}${rest}`;
+  }
+  const ADD_TRAILER_FIRST = "Add a trailer first: upload an MP4 or WebM with update_web_game_settings (galleryPaths), then call set_trailer_loop again.";
+  const TRAILER_LOOP_REFUSALS = {
+    NO_TRAILER: ADD_TRAILER_FIRST,
+    TRAILER_CHANGED: "The trailer changed while the loop was being made. Call set_trailer_loop again to make it for the new trailer.",
+    UNSUPPORTED_TRAILER: "Portals can only make loops from a trailer uploaded to this game. Upload the trailer again with update_web_game_settings (galleryPaths), then call set_trailer_loop.",
+    TRAILER_UNREADABLE: "Portals can't read this trailer as a video. Upload it again as MP4 (H.264) or WebM with update_web_game_settings, then call set_trailer_loop.",
+    TRAILER_UNAVAILABLE: "Portals couldn't measure the trailer just now. Call set_trailer_loop again shortly.",
+    LOOP_MISSING: "The loop's upload didn't reach Portals. Call set_trailer_loop again.",
+    LOOP_INVALID: "Portals checked the loop and refused it for the reason given; nothing changed on the game. Update the Portals plugin if a newer version exists, then call set_trailer_loop again.",
+    RATE_LIMITED: "This account made 30 loops in the last hour. Wait, then call set_trailer_loop again.",
+    PROJECT_BUSY: "The game is being saved elsewhere. Call set_trailer_loop again shortly.",
+    FORBIDDEN: "This account is not the game's owner or a collaborator admin. Check the gameId with list_web_games.",
+    NOT_FOUND: "No web game has this gameId. Check it with list_web_games."
+  };
+  server2.registerTool(
+    "set_trailer_loop",
+    {
+      annotations: {
+        readOnlyHint: false,
+        openWorldHint: true,
+        destructiveHint: false,
+        idempotentHint: true
+      },
+      description: "Give a web game's trailer its loop: the six muted seconds Play autoplays on the game's card, plus a still of its first frame. Cuts the window from the trailer with ffmpeg on this machine (ffmpeg must be installed), uploads the loop and still, and has Portals check and bind them exactly as My Games does. The window starts at the trailer's current window (0:00 for a new trailer) unless `start` moves it; pick a stretch of real play, not a logo, title card or menu. A window that already has its loop is left unchanged. Replacing the trailer drops its loop, so call this again after uploading a new one. Play shows the loop once the game is live and its listing approved.",
+      inputSchema: {
+        gameId: external_exports.string().describe("Web game whose trailer gets the loop (from list_web_games)."),
+        start: external_exports.number().min(0).max(TRAILER_LOOP_MAX_START_SECONDS).optional().describe(
+          "Where the six-second window starts, in seconds into the trailer (e.g. 12.5). Omit to keep the trailer's current window, which is 0:00 unless it was moved. Portals moves a start too late for six seconds back so the window fits."
+        ),
+        trailerPath: external_exports.string().optional().describe(
+          "Local path to the same video file that was uploaded as the trailer, to cut from instead of downloading it. It must be that exact file (Portals compares its size)."
+        )
+      }
+    },
+    async ({ gameId: rawGameId, start, trailerPath }) => {
+      const gameId = rawGameId?.trim();
+      if (!gameId) {
+        return errorResult(
+          "set_trailer_loop",
+          "GAME_ID_REQUIRED",
+          "gameId is required.",
+          "No loop was made.",
+          ["Call list_web_games to find the gameId."]
+        );
+      }
+      try {
+        const outcome = await setTrailerLoop({
+          gameId,
+          ...start !== void 0 ? { start } : {},
+          ...trailerPath?.trim() ? { trailerPath } : {}
+        });
+        const { view } = outcome;
+        const end = loopWindowEnd(view);
+        const game = await getWebGameSettings(gameId).catch(() => null);
+        const window = `${trailerTime(view.start)}\u2013${trailerTime(end)}`;
+        const megabytes = view.bytes !== null ? Math.round(view.bytes / 1e4) / 100 : null;
+        return successResult(
+          "set_trailer_loop",
+          outcome.made ? `Made the trailer loop for web game ${gameId}: ${window} of the trailer, ${megabytes} MB.` : `Web game ${gameId}'s trailer already has its loop for ${window}; nothing changed.`,
+          {
+            game_id: gameId,
+            made: outcome.made,
+            trailer: view.trailer,
+            trailer_seconds: view.duration,
+            window: { start: view.start, end },
+            loop: {
+              url: view.loop,
+              poster_url: view.poster,
+              bytes: view.bytes,
+              megabytes,
+              ...outcome.stillBytes !== null ? { poster_bytes: outcome.stillBytes } : {}
+            },
+            ...outcome.trailerSource ? { trailer_read_from: outcome.trailerSource } : {},
+            ...outcome.encodeSeconds !== null ? { encode_seconds: Math.round(outcome.encodeSeconds * 10) / 10 } : {},
+            game_status: game?.status ?? null,
+            shown_on_play: game ? game.loopOnPlay : null
+          },
+          [
+            ...game && !game.loopOnPlay ? [
+              game.status === "live" ? "Play shows the loop once the automated listing review approves this change; list_web_games reports trailer_loop.shown_on_play." : "Play shows the loop once the game is published (publish_web_game) and its listing approved."
+            ] : [],
+            "To show a different moment, call set_trailer_loop again with another start. Uploading a new trailer drops this loop."
+          ]
+        );
+      } catch (error51) {
+        if (error51 instanceof TrailerLoopError) {
+          const nextSteps = {
+            // The message is the one line on installing it.
+            FFMPEG_NOT_FOUND: [],
+            FFMPEG_FAILED: ["ffmpeg could not cut the trailer. Check that `ffmpeg -version` runs and lists libx264, then call set_trailer_loop again."],
+            NO_TRAILER: [ADD_TRAILER_FIRST],
+            TRAILER_FILE_NOT_FOUND: ["Pass the path of the trailer's video file, or omit trailerPath to download the trailer from Portals."],
+            TRAILER_FILE_MISMATCH: [
+              "Omit trailerPath to cut from the trailer on Portals, or upload this file as the trailer with update_web_game_settings (galleryPaths) first."
+            ],
+            TRAILER_DOWNLOAD_FAILED: ["Check the network and call set_trailer_loop again, or pass trailerPath with a local copy of the trailer's file."]
+          };
+          return errorResult(
+            "set_trailer_loop",
+            error51.code,
+            error51.message,
+            error51.code === "NO_TRAILER" ? "Add a trailer first; no loop was made." : "No loop was made.",
+            nextSteps[error51.code],
+            { game_id: gameId }
+          );
+        }
+        const code = error51 instanceof ArcadeApiError ? error51.code : "SET_TRAILER_LOOP_FAILED";
+        const message = error51 instanceof ArcadeApiError && error51.serverMessage ? error51.serverMessage : toErrorMessage(error51);
+        return errorResult(
+          "set_trailer_loop",
+          code,
+          message,
+          code === "NO_TRAILER" ? "Add a trailer first; no loop was made." : "No loop was made.",
+          [
+            TRAILER_LOOP_REFUSALS[code] ?? "Confirm the MCP is authenticated (call authenticate) and the gameId is this account's (list_web_games), then call set_trailer_loop again."
+          ],
+          { game_id: gameId, ...start !== void 0 ? { start } : {} }
+        );
+      }
+    }
+  );
   server2.registerTool(
     "publish_web_game",
     {
@@ -34480,7 +34893,7 @@ function registerTools(server2) {
         openWorldHint: true,
         destructiveHint: true
       },
-      description: "Publish a web game: release its current source as a new immutable version, make that version the one players get at portals.to/g/<slug>, and list it on Portals for discovery. This is the public release \u2014 everything before it (push_web_game_source, the share link) only ever touched the private draft. It publishes what the last push adopted, so push first and confirm the build plays. Portals requires a complete listing before it will publish: description, genre, device support, age rating, and an uploaded featured image (update_web_game_settings sets all of them); a missing field comes back as a checklist, not a partial publish. Publishing again later ships a new version over the live one. Capped at 10 publishes per day. An optional `tag` labels the release for the developer's own tracking.",
+      description: "Publish a web game: release its current source as a new immutable version, make that version the one players get at portals.to/g/<slug>, and list it on Portals for discovery. This is the public release \u2014 everything before it (push_web_game_source, the share link) only ever touched the private draft. It publishes what the last push adopted, so push first and confirm the build plays. Portals requires a complete listing before it will publish: description, genre, device support, age rating, and an uploaded featured image (update_web_game_settings sets all of them); a missing field comes back as a checklist, not a partial publish. A published game should also have a trailer and its loop (update_web_game_settings galleryPaths, then set_trailer_loop): Play autoplays the loop on the game's card. Publishing again later ships a new version over the live one. Capped at 10 publishes per day. An optional `tag` labels the release for the developer's own tracking.",
       inputSchema: {
         gameId: external_exports.string().describe("Web game to publish (from list_web_games)."),
         expectedRevision: external_exports.string().optional().describe(
@@ -34666,8 +35079,8 @@ function registerTools(server2) {
         let sdkPresent = null;
         let resolvedDirectory = null;
         if (directory?.trim()) {
-          resolvedDirectory = (0, import_node_path6.resolve)(directory.trim());
-          const info = await (0, import_promises5.stat)((0, import_node_path6.join)(resolvedDirectory, "_portals", "sdk.js")).catch(() => null);
+          resolvedDirectory = (0, import_node_path7.resolve)(directory.trim());
+          const info = await (0, import_promises7.stat)((0, import_node_path7.join)(resolvedDirectory, "_portals", "sdk.js")).catch(() => null);
           sdkPresent = info?.isFile() === true;
         }
         const sdkDownloadCommand = `mkdir -p _portals && curl -o _portals/sdk.js ${sdkUrl()}`;
@@ -35170,8 +35583,8 @@ ${htmlSnippet}`,
         const reference = image.trim();
         let imageUrl = reference;
         if (!/^https?:\/\//i.test(reference) && !reference.startsWith("data:")) {
-          const resolved = (0, import_node_path6.resolve)(reference);
-          const contentType = REFERENCE_IMAGE_TYPES[(0, import_node_path6.extname)(resolved).toLowerCase()];
+          const resolved = (0, import_node_path7.resolve)(reference);
+          const contentType = REFERENCE_IMAGE_TYPES[(0, import_node_path7.extname)(resolved).toLowerCase()];
           if (!contentType) {
             return errorResult(
               "image_to_3d_model",
@@ -35181,7 +35594,7 @@ ${htmlSnippet}`,
               ["Convert the reference to a JPEG, PNG, or WebP."]
             );
           }
-          const info = await (0, import_promises5.stat)(resolved).catch(() => null);
+          const info = await (0, import_promises7.stat)(resolved).catch(() => null);
           if (!info?.isFile()) {
             return errorResult(
               "image_to_3d_model",
@@ -35200,7 +35613,7 @@ ${htmlSnippet}`,
               ["Downscale the reference image \u2014 a 1024px view is plenty."]
             );
           }
-          const bytes = await (0, import_promises5.readFile)(resolved);
+          const bytes = await (0, import_promises7.readFile)(resolved);
           imageUrl = `data:${contentType};base64,${bytes.toString("base64")}`;
         }
         const taskId = await startImageToModel({
