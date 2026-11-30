@@ -39,7 +39,7 @@ For the full official documentation on one subsystem, use the dedicated skill in
 3. Implement and test the game using the bundled platform rules.
 4. Call `push_web_game_source` with the local game directory, plus the optional `tag` when the user named a label for the push. Relay the returned `share_url` — it lets anyone play the pushed draft immediately, without publishing. Leaderboards work there and in the editor preview, on a separate draft board, so a leaderboard can be tested before publishing.
 5. Use `update_web_game_settings` for publishing metadata and media (size the featured image per [Featured image](#featured-image)), including **player support** — `multiplayer` with `maxPlayers` (2–100) and `multiplayerMode` (competitive or coop) for a multiplayer game, or `multiplayer: false` for singleplayer. Publishing requires it, and parties only discover multiplayer games that declare it. Report any remaining publishing requirements returned by the tool.
-6. Give the game a trailer and its loop before it is published: see [Trailer and its loop](#trailer-and-its-loop).
+6. Give the game a trailer and its loop: publishing requires both. See [Trailer and its loop](#trailer-and-its-loop).
 7. Publish with `publish_web_game` only when the user asks for the game to go public. Pass the `revision` from the push as `expectedRevision`. The release inherits the draft's label, so pass a `tag` here only to name that release something different.
 
 ### Settings-only or discovery task
@@ -90,7 +90,7 @@ The featured image (`featuredImagePath` on `update_web_game_settings`) is the ga
 
 ## Trailer and its loop
 
-A published game should have a trailer and its loop. The trailer is the one video in the gallery. Its loop is six muted seconds of it, plus a still of the first frame, which Play autoplays on the game's card; without one the card shows only the featured image.
+Publishing requires a trailer and the loop for its current window, for a first publish and for every update of a live game; `publish_web_game` refuses with `TRAILER_REQUIRED` or `TRAILER_LOOP_REQUIRED` otherwise. The trailer is the one video in the gallery. Its loop is six muted seconds of it, plus a still of the first frame, which Play autoplays on the game's card; without one the card shows only the featured image.
 
 1. **Add the trailer** with `update_web_game_settings` `galleryPaths`: an MP4 (H.264) or WebM of real play, up to 100 MB, at most one video. `galleryPaths` replaces the whole gallery, so pass the screenshots again with it. A new trailer has no loop.
 2. **Add its loop** with `set_trailer_loop`. It cuts the window with ffmpeg on this machine, uploads the loop and still, and Portals checks and binds them as it does loops made in My Games. Pass `trailerPath` with the file you just uploaded to skip downloading it. If ffmpeg is missing, the tool returns the install command: tell the user rather than skipping the loop.

@@ -34230,7 +34230,7 @@ function registerTools(server2) {
             ...project.tag ? [
               `This draft is labelled "${project.tag}" on the game's page at portals.to/my-games. A later publish_web_game carries that label onto the released version unless it passes its own tag.`
             ] : [],
-            `When the build is ready for players, call publish_web_game \u2014 publishing needs a description, genre, device support, age rating, player support (singleplayer, or multiplayer with max players and mode), and a featured image (update_web_game_settings sets them all).`,
+            `When the build is ready for players, call publish_web_game \u2014 publishing needs a description, genre, device support, age rating, player support (singleplayer, or multiplayer with max players and mode), and a featured image (update_web_game_settings sets them all), plus a trailer and its loop (update_web_game_settings galleryPaths, then set_trailer_loop).`,
             ...usesMultiplayer ? [] : [
               "This build doesn't use Portals.net yet. Games on Portals do better with a multiplayer touch \u2014 even live presence, a shared score race, or in-game chat is a few lines with Portals.net (see the server instructions). Suggest one that fits this game and offer to add it."
             ],
@@ -34893,7 +34893,7 @@ function registerTools(server2) {
         openWorldHint: true,
         destructiveHint: true
       },
-      description: "Publish a web game: release its current source as a new immutable version, make that version the one players get at portals.to/g/<slug>, and list it on Portals for discovery. This is the public release \u2014 everything before it (push_web_game_source, the share link) only ever touched the private draft. It publishes what the last push adopted, so push first and confirm the build plays. Portals requires a complete listing before it will publish: description, genre, device support, age rating, and an uploaded featured image (update_web_game_settings sets all of them); a missing field comes back as a checklist, not a partial publish. A published game should also have a trailer and its loop (update_web_game_settings galleryPaths, then set_trailer_loop): Play autoplays the loop on the game's card. Publishing again later ships a new version over the live one. Capped at 10 publishes per day. An optional `tag` labels the release for the developer's own tracking.",
+      description: "Publish a web game: release its current source as a new immutable version, make that version the one players get at portals.to/g/<slug>, and list it on Portals for discovery. This is the public release \u2014 everything before it (push_web_game_source, the share link) only ever touched the private draft. It publishes what the last push adopted, so push first and confirm the build plays. Portals requires a complete listing before it will publish: description, genre, device support, age rating, and an uploaded featured image (update_web_game_settings sets all of them); a missing field comes back as a checklist, not a partial publish. It also requires a trailer and the loop for its current window (update_web_game_settings galleryPaths, then set_trailer_loop): Play autoplays the loop on the game's card. This holds for an update to a game that is already live, too. Publishing again later ships a new version over the live one. Capped at 10 publishes per day. An optional `tag` labels the release for the developer's own tracking.",
       inputSchema: {
         gameId: external_exports.string().describe("Web game to publish (from list_web_games)."),
         expectedRevision: external_exports.string().optional().describe(
@@ -34956,6 +34956,8 @@ function registerTools(server2) {
           "Failed to publish the web game.",
           [
             "On INVALID_METADATA, the message lists the missing publish checklist fields \u2014 set them with update_web_game_settings (description, genre, deviceSupport, ageRating, multiplayer with maxPlayers and multiplayerMode, featuredImagePath) and publish again.",
+            "On TRAILER_REQUIRED, the game has no trailer \u2014 add one with update_web_game_settings galleryPaths (pass the screenshots again too), make its loop with set_trailer_loop, then publish again.",
+            "On TRAILER_LOOP_REQUIRED, the trailer has no loop for its current window \u2014 call set_trailer_loop, then publish again.",
             "On DRAFT_NOT_PROCESSED, the project has no build to publish \u2014 push one with push_web_game_source first.",
             "On PUBLISH_OPERATION_CONFLICT, the source changed after the revision passed as expectedRevision \u2014 verify the current build, then publish again with the revision the latest push returned.",
             "On RATE_LIMITED, this account hit its 10 publishes per day \u2014 retry tomorrow.",
