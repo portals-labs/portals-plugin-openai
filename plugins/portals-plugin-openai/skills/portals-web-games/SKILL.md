@@ -1,6 +1,6 @@
 ---
 name: portals-web-games
-description: Build, update, synchronize, configure, and publish browser games on Portals with the portals-web-games MCP server. Use for Portals game projects, portals.to/my-games, pushing or pulling game source, listing media including the trailer and its loop, Portals SDK identity/saves/leaderboards and host UI safe areas, Portals.economy Coin microtransactions and product catalogs, Portals.net multiplayer, Portals.voice, Portals avatars, Shop wearable and emote drafts, local multiplayer tokens, and Portals AI Lab image, texture, 3D, speech, sound, or music assets.
+description: Build, update, synchronize, configure, and publish browser games on Portals with the portals-web-games MCP server. Use for Portals game projects, portals.to/my-games, pushing or pulling game source, listing media including the trailer and its loop, Portals SDK identity/saves/leaderboards, the loading screen (Portals.loading) and host UI safe areas, Portals.economy Coin microtransactions and product catalogs, Portals.net multiplayer, Portals.voice, Portals avatars, Shop wearable and emote drafts, local multiplayer tokens, and Portals AI Lab image, texture, 3D, speech, sound, or music assets.
 ---
 
 # Portals Web Games
@@ -13,7 +13,7 @@ Before creating or changing a game, read [references/portals-web-games.md](refer
 
 For the full official documentation on one subsystem, use the dedicated skill instead of guessing at the API:
 
-- `portals-sdk` — identity, saved progress, casual scores, leaderboards, host context.
+- `portals-sdk` — identity, saved progress, casual scores, leaderboards, host context, the loading screen (`Portals.loading`).
 - `portals-multiplayer-and-voice` — `Portals.net` sessions and channels, text chat, `Portals.voice`, dev-token local testing.
 - `portals-server-scripts` — a root `server.js` referee for lobbies, ready checks, authoritative countdowns, and kicking.
 - `portals-server-sim` — running the game simulation itself on the server: shared physics, snapshots, client prediction, and fallback to host authority.
@@ -74,6 +74,7 @@ Let the server reuse `PORTALS_ACCESS_KEY` or saved credentials first. Call `auth
 - Keep `_portals` SDK files platform-managed. Follow the reference for the limited local-development exception.
 - Keep essential and interactive HUD elements out of the host-owned top-left reserve. The current trigger is 44×44 CSS pixels at the larger of 12px and the matching device safe-area inset. Use `padding-left: calc(max(12px, env(safe-area-inset-left)) + 56px)` for a top HUD or the equivalent `padding-top` expression for a left HUD. The playfield may remain full-bleed.
 - Default to proposing or adding a lightweight `Portals.net` feature when it suits the game. Respect the user's explicit choice to omit multiplayer.
+- Call `Portals.loading.done()` once the game's first screen has drawn (in the first `requestAnimationFrame` after rendering it, never at script start or when `Portals.ready()` resolves), so Portals shows the game at once instead of after a guessed hold. `Portals.loading.setProgress(0 to 1)` optionally fills the loading bar while assets load; a game that reports progress must also call `done()`. The `portals-sdk` skill has the details.
 - Handle rejected SDK promises and unsigned-player states.
 - Never use client-reported scores or peer messages for valuable entitlements.
 - Keep runtime assets inside the pushed bundle and reference them with paths relative to `index.html`; published games cannot load arbitrary CDN assets.

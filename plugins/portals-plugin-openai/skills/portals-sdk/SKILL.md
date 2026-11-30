@@ -1,11 +1,11 @@
 ---
 name: portals-sdk
-description: Use the Portals SDK in a hosted web game for player identity, Portals sign-in, saved progress, casual scores, leaderboards, private leaderboards, analytics events and the Analytics dashboard, the player's public username and playable avatar, and the host-owned game UI safe area. Use when working with the global Portals object, _portals/sdk.js, Portals.ready, Portals.identity.requestLogin, Portals.player.get, Portals.avatar.openPicker, saveState/loadState, submitScore, getLeaderboard, session.board, private leaderboard board links, Portals.track, game analytics or the Analytics tab, Portals.quit, playerId, standalone vs room host context, or avoiding the persistent top-left Portals controls.
+description: Use the Portals SDK in a hosted web game for player identity, Portals sign-in, saved progress, casual scores, leaderboards, private leaderboards, analytics events and the Analytics dashboard, the player's public username and playable avatar, telling Portals when the game's first screen is up and how far its loading has got, and the host-owned game UI safe area. Use when working with the global Portals object, _portals/sdk.js, Portals.ready, Portals.identity.requestLogin, Portals.player.get, Portals.avatar.openPicker, saveState/loadState, submitScore, getLeaderboard, session.board, private leaderboard board links, Portals.track, game analytics or the Analytics tab, Portals.loading.done, Portals.loading.setProgress, the Portals loading screen, Portals.quit, playerId, standalone vs room host context, or avoiding the persistent top-left Portals controls.
 ---
 
 # Portals SDK
 
-The `Portals` global connects a hosted web game to the Portals player and host: identity, the player's public username and playable avatar, saved progress, casual scores, leaderboard reads, analytics events, and closing the game.
+The `Portals` global connects a hosted web game to the Portals player and host: identity, the player's public username and playable avatar, saved progress, casual scores, leaderboard reads, analytics events, the loading screen, and closing the game.
 
 Read [references/portals-sdk.md](references/portals-sdk.md) for the full API, code examples, and the method reference table. It is the official documentation, copied verbatim.
 
@@ -19,6 +19,21 @@ Portals stamps the SDK into every processed preview and published bundle. Includ
 ```
 
 Never download, edit, or bundle `_portals/sdk.js` — Portals replaces the managed copy on every process and publish. TypeScript declarations live at `https://portals.to/portals-sdk/portals.d.ts`; they are not part of the game's files.
+
+## Loading screen
+
+While a game loads, the Portals game page covers it with a loading screen: the game's cover, its name and a progress bar. Tell Portals when the first screen is up and the game appears at once (SDK 1.25.0):
+
+```js
+await loadAssets((loaded, total) => Portals.loading.setProgress(loaded / total)); // optional, 0 to 1
+renderMenu();
+requestAnimationFrame(() => Portals.loading.done()); // once the menu's first frame has drawn
+```
+
+- Call `Portals.loading.done()` after the first frame of the menu or game has rendered, for example in the first `requestAnimationFrame` after drawing it. Never call it at script start or when `Portals.ready()` resolves: `ready()` is the SDK's handshake, which settles before anything is drawn, so the player would see a blank game.
+- Without `done()`, the loading screen stays about 3 seconds after the game's page loads (30 seconds at most), whether or not the game has drawn.
+- `Portals.loading.setProgress(fraction)` is optional and fills the bar. It is safe to call every frame: the value is clamped to 0 to 1, never moves the bar backwards, NaN and non-numbers are ignored, and the SDK passes on a few reports a second. Once a game reports progress, Portals waits for `done()` instead of the 3 seconds (still 30 seconds at most), so a game that calls `setProgress` must also call `done()`.
+- Both return nothing and never throw. Calls made before the host answers the SDK are delivered once it does, repeated `done()` calls do nothing, and outside Portals both do nothing. Published games already run SDK 1.25.0; no republish is needed.
 
 ## Host UI reserve
 

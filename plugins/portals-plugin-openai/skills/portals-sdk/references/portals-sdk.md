@@ -96,6 +96,27 @@ start().catch(console.error);
 
 `session.context` is `standalone` on a game page and `room` when the same game is open inside a Portals room. `session.matchmaking` is non-null when the player arrived through a Portals-managed lobby — see [managed lobbies](https://portals.to/documentation/web-games/multiplayer-and-voice#managed-lobbies-and-matchmaking).
 
+## Show your game as soon as it's ready
+
+From SDK 1.25.0, your game can tell Portals when its first screen is up. While a game loads, its Portals page covers it with a loading screen: the game's cover, its name and a progress bar. Without a signal, that screen stays for a few seconds after your game's page has loaded, in case the game is still drawing. Call `Portals.loading.done()` once your first screen is drawn and your game appears straight away:
+
+```js
+async function start() {
+  await loadAssets((loaded, total) => {
+    Portals.loading.setProgress(loaded / total);
+  });
+  showMenu();
+  // Done once the menu's first frame has drawn.
+  requestAnimationFrame(() => Portals.loading.done());
+}
+```
+
+- Call `done()` after the first frame of your menu or game has drawn, for example in the first `requestAnimationFrame` after you render it. Don't call it when your script starts or when `Portals.ready()` resolves: games call `ready()` early, before anything is on screen, so players would see a blank game.
+- `setProgress(fraction)` is optional. It fills the bar, from 0 to 1. You can call it as often as you like, even every frame: Portals keeps the value between 0 and 1, never moves the bar backwards, and passes on a few reports a second. `NaN` and values that aren't numbers are ignored.
+- Once your game reports progress, Portals waits for `done()` instead of guessing, for up to 30 seconds after it started loading your game. So a game that calls `setProgress` must call `done()` too.
+- Both calls return nothing and never throw. Calls made before Portals has answered the SDK are delivered once it does, calling `done()` again does nothing, and outside Portals both do nothing.
+- Published games already have SDK 1.25.0. You don't need to publish again to use these calls.
+
 ## Leave room for Portals controls
 
 Every launched game keeps a trusted Portals controls button above the game in the top-left corner.
@@ -433,6 +454,8 @@ Outside Portals, and until the host answers, `get()` returns the defaults.
 | `Portals.submitScore(score, mode?, options?)`         | Records a casual score; keeps the best for the mode's ranking unless `{ replace: true }`. A signed-out player needs `{ name }`. |
 | `Portals.getLeaderboard(options?)`                    | Reads up to 100 top casual scores. `{ board }` reads a private board.   |
 | `Portals.track(name, props?)`                         | Records an analytics event for the game's Analytics tab.                |
+| `Portals.loading.setProgress(fraction)`               | Fills the loading screen's progress bar (0 to 1).                       |
+| `Portals.loading.done()`                              | Says the first screen is drawn, so Portals shows the game.              |
 | `Portals.preferences.get()`                           | Reads the player's Portals settings, such as `emoteSounds`.             |
 | `Portals.preferences.on("change", handler)`           | Follows the player's settings while the game runs; `off` stops.         |
 | `Portals.economy.getCatalog()`                        | Reads products frozen into the current release.                         |
