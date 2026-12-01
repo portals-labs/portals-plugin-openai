@@ -37,14 +37,6 @@ The `portals-web-games` MCP tools take an emote from a local file to Portals rev
 
 `validate_emote` reports the file's use next to each limit. The Shop image is a PNG, JPEG or WebP of at most 5 MB; it is also the emote's icon on the player's wheel.
 
-## Reference emotes
-
-Three reference emotes on the canonical rig pass every upload rule. Start from them rather than a blank scene:
-
-- `https://portals.to/portals-sdk/emotes/templates/nod.glb` — a one-shot with a held smile.
-- `https://portals.to/portals-sdk/emotes/templates/sway-loop.glb` — a loop with an entry, an exit and a hips bob.
-- `https://portals.to/portals-sdk/emotes/templates/rally-dance.glb` — a looping dance with a prop and music: a flag on the right hand, waved by its own bone, and a one-bar 120 BPM loop.
-
 ## Where the motion comes from
 
 Every emote declares its source before review: **original** (keyframed by the creator), **own-mocap** (the creator's own capture) or **licensed** — with the licensor and the licence. Then the creator agrees to the rights statement, on Portals.
@@ -57,7 +49,7 @@ Every emote declares its source before review: **original** (keyframed by the cr
 
 **0. The permission.** The tools need the access key's **Shop emote drafts** permission — separate from Shop wearable drafts. The creator turns it on at https://portals.to/mcp while signed in, and generating a new key turns it off again. Without it every call answers `ACCESS_KEY_PERMISSION_REQUIRED` with the page to visit. Relay that. An agent can never grant it.
 
-1. **`validate_emote`** with `glbPath`, `mode`, optionally `face` and `feet`, and `soundPath` for an MP3. It uploads the files and runs the server's dry run of emote ingest with nothing drafted, reporting the prop's and sound's budgets too. Iterate until `ok` is true, then keep its `glb_url` and `sound_url`.
+1. **`validate_emote`** with `glbPath`, `mode`, optionally `face` and `feet`, and `soundPath` for an MP3. It uploads the files and runs the server's dry run of emote ingest with nothing drafted, reporting the prop's and sound's budgets too. Iterate until `ok` is true, then keep its `glb_url` and `sound_url`. A `sinks` warning means a clip takes the avatar below the floor: runtimes lift it back, so it plays higher than made. Bend the knees as the hips drop, or declare `feet: "planted"`, and validate again.
 2. **`create_emote_draft`** with `name`, `glb` (a local path, or the `glb_url` to reuse that upload), `sound` (a local `.mp3`, or the `sound_url`), `render` (a local image), `mode`, `face`, `feet`, and `source` (with `licensor` and `licenseRef` for licensed motion). The save runs the same ingest as the Portals Shop form, so a failing file comes back with its issues.
 3. **The creator finishes it on Portals.** Hand over the returned `edit_url`: there they watch it on a Portals avatar, open it in the test room, agree to the rights statement, and set the price, supply and any sale dates. None of this can be done through the tools.
 4. **`submit_emote_draft`** sends it to Portals review. While creator emote sales are closed it answers `CREATOR_EMOTE_SALES_CLOSED` and the draft stays saved. If the draft isn't ready it lists every blocker with who fixes it and where: a payout account, sale settings or the rights statement in the Shop form, or draft fields to fix.

@@ -36828,7 +36828,7 @@ ${htmlSnippet}`,
         openWorldHint: false,
         destructiveHint: false
       },
-      description: `Check a local emote GLB \u2014 and the MP3 it will play, if any \u2014 against the Portals emote standard exactly as a Shop upload would, without drafting anything. The files are uploaded to the creator's own Portals upload storage (the check reads them there), then the server runs a dry run of emote ingest with the mode, expression and feet you pass: the Portals rig, the Emote / Emote_Enter / Emote_Exit clips, durations, hips travel, keyframes, the file size, the prop's triangles, materials, draw calls and textures, and the sound's size and length. Nothing is stored beyond the uploads. Returns ok, the profile (mode, expression, feet, clip durations, prop, sound, stats) next to each limit, what saving would strip, and every issue at once, plus glb_url and sound_url: pass them as glb and sound to create_emote_draft or update_emote_draft to use these exact uploads. Needs the access key's "Shop emote drafts" permission (portals.to/mcp).`,
+      description: `Check a local emote GLB \u2014 and the MP3 it will play, if any \u2014 against the Portals emote standard exactly as a Shop upload would, without drafting anything. The files are uploaded to the creator's own Portals upload storage (the check reads them there), then the server runs a dry run of emote ingest with the mode, expression and feet you pass: the Portals rig, the Emote / Emote_Enter / Emote_Exit clips, durations, hips travel, keyframes, the file size, the prop's triangles, materials, draw calls and textures, and the sound's size and length. Nothing is stored beyond the uploads. Returns ok, the profile (mode, expression, feet, clip durations, prop, sound, stats including sinkMm) next to each limit, what saving would strip, every issue at once, and warnings that never refuse the file (sinks: a clip takes the avatar more than limits.sinkWarningMm below the floor), plus glb_url and sound_url: pass them as glb and sound to create_emote_draft or update_emote_draft to use these exact uploads. Needs the access key's "Shop emote drafts" permission (portals.to/mcp).`,
       inputSchema: {
         glbPath: external_exports.string().describe("Path to the local emote .glb to check."),
         soundPath: external_exports.string().optional().describe("Path to a local .mp3 to check as the emote's sound."),
@@ -36859,7 +36859,8 @@ ${htmlSnippet}`,
           budgets: emoteBudgets(report),
           limits: report.limits,
           removals: report.removals,
-          issues: report.issues
+          issues: report.issues,
+          warnings: report.warnings ?? []
         };
         if (!report.ok) {
           return errorResult(
@@ -36869,7 +36870,7 @@ ${htmlSnippet}`,
             `The emote fails ${report.issues.length} check${report.issues.length === 1 ? "" : "s"}.`,
             [
               "Fix every issue in the file and validate again. Messages are the server's own.",
-              "The standard and its reference emotes: https://portals.to/documentation/web-games/emote-standard."
+              "The emote standard: https://portals.to/documentation/web-games/emote-standard."
             ],
             { ...data, reason: report.reason }
           );
@@ -36879,6 +36880,9 @@ ${htmlSnippet}`,
           `The file meets the emote standard: it ${report.profile?.mode === "loop" ? "loops" : "plays once"}.`,
           data,
           [
+            ...(report.warnings ?? []).some((warning) => warning.code === "sinks") ? [
+              'warnings says a clip takes the avatar below the floor. Every runtime lifts the avatar back onto its ground, so the emote plays higher than made: bend the knees as the hips drop, or declare feet: "planted", and validate again.'
+            ] : [],
             ...report.removals.length > 0 ? ["Saving strips what removals lists; the stored file is the cleaned copy."] : [],
             `Draft it with create_emote_draft, passing glb: "${report.glbUrl}"${sound ? ` and sound: "${sound.assetUrl}"` : ""} to reuse ${sound ? "these uploads" : "this upload"}.`
           ]
@@ -37438,7 +37442,7 @@ function emoteRefusalNextSteps(error51) {
     case "GLB_TOO_LARGE":
       return [
         "The file failed emote ingest. Fix every issue in server.issues and upload it again; validate_emote checks a file without drafting it.",
-        "The standard and its reference emotes: https://portals.to/documentation/web-games/emote-standard."
+        "The emote standard: https://portals.to/documentation/web-games/emote-standard."
       ];
     case "SALE_FIELDS_NOT_ALLOWED":
       return [`Sale settings are set on Portals in the draft's Shop form${typeof payload.editUrl === "string" ? `: ${absoluteUrl(payload.editUrl)}` : "."}`];

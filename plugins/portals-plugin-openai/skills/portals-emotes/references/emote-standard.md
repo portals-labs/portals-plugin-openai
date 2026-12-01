@@ -102,16 +102,16 @@ The upload form writes this for you from the mode, expression and feet you choos
 | Prop textures | 2, at most 1024 px a side |
 | Sound | 1 MB, 30 s |
 
-## Reference files
+### Staying on the floor
 
-Three reference emotes sit on the canonical rig and pass every upload rule. Use them as templates:
-- [`nod.glb`](https://portals.to/portals-sdk/emotes/templates/nod.glb) — a one-shot with a held smile: one `Emote` clip and the declaration;
-- [`sway-loop.glb`](https://portals.to/portals-sdk/emotes/templates/sway-loop.glb) — a loop with `Emote_Enter`, `Emote_Exit` and a hips bob;
-- [`rally-dance.glb`](https://portals.to/portals-sdk/emotes/templates/rally-dance.glb) — a looping dance with a prop and music: a flag on the right hand, waved by its own bone, and a one-bar loop at 120 BPM.
+Keep the body on the floor yourself: bend the knees as the hips drop, or plant the feet (`"feet": "planted"`) so the legs bend to the floor wherever the hips go. The upload check plays your clips on both bodies, standing on the floor, and reports in its profile (`stats.sinkMm`) how far they take the avatar below it at their lowest. Past 20 mm it adds a warning that says when, where and on which body. It is a warning, never a refusal: every runtime keeps the avatar on the floor by lifting it, so the emote plays that much higher than you made it.
+
+20 mm is about 1.3% of the avatar's height. A smaller lift is not noticeable at the distances emotes are seen from, and it allows for the centimetre or so that a motion-capture take often puts a heel or toe through the floor.
 
 ## How runtimes play an emote
 
 - **Over the body.** The emote is a full-body layer applied after the avatar's own animation. It fades in over 0.2 s and back out over 0.3 s, and bones the emote does not key keep moving underneath it.
+- **On the floor.** No emote takes the avatar below where it stands. If a clip would put any part of the body — the soles first, but also a knee, a hand or the hips — under the floor, the runtime lifts the whole avatar by that much. It never pulls the avatar down, so a jump still leaves the ground. A clip that sinks plays higher than you made it, so the upload check warns you about it (see [Staying on the floor](#staying-on-the-floor)).
 - **Cancelled by action.** With the SDK's character controller, moving, jumping, crouching, using an item or leaving the ground ends the emote at once. A looping emote the player stops otherwise plays out its exit.
 - **Seen from outside.** In first person the camera pulls back to third person for the emote and returns afterwards.
 - **Wearables join in.** A wearable clip or effect bound to the `emote` trigger of the [wearable standard](https://portals.to/documentation/web-games/wearable-standard) plays while any emote plays.
