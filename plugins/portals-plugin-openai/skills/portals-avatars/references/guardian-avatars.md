@@ -259,7 +259,7 @@ Two consequences worth knowing:
   img.src = resolveAssetUrl(def.thumbnail);
   ```
 
-- **Arbitrary hosts need an item id.** A wearable whose GLB is hosted outside Portals can only be fetched through the item proxy (`/_portals/item/<id>`), which addresses it by inventory item id and serves the item's current catalog model. Equip it as a catalog item (with its `id`) rather than as a bare URL, and set the definition's `portalsItemId` to the real inventory item id: that is the id the proxy reads, while the definition's own `id` is yours to choose and means nothing to the proxy. A raw URL to an unmanaged host logs a warning and is returned unchanged, so the browser blocks it — that is the failure mode to look for when a wearable silently does not appear.
+- **Arbitrary hosts need an item id.** A wearable whose GLB is hosted outside Portals can only be fetched through the item proxy (`/_portals/item/<id>`), which addresses it by inventory item id and serves the item's current catalog model. Equip it with `portalsItemId` set to the real inventory item id rather than as a bare URL: that is the id the proxy reads, and the definition's own `id` is yours to choose and means nothing to the proxy. A raw URL to an unmanaged host logs a warning and is returned unchanged, so the browser blocks it — that is the failure mode to look for when a wearable silently does not appear.
 
 Assets you ship inside your own bundle are unaffected — relative, `blob:` and `data:` URLs pass through untouched.
 
