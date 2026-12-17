@@ -177,7 +177,7 @@ Test in the editor preview: it runs your **draft's** `server.js` against a real 
 
 Sessions joined from a local dev server with a [dev token](https://portals.to/documentation/web-games/multiplayer-and-voice#test-multiplayer-locally) get a server too, but it runs your **published** `server.js` — Portals fetches the script from your live release, never from your machine. Iterate on the script itself in the editor preview; use local sessions to develop the client against the published server behavior.
 
-`server.log(...)` output appears in the editor's **Server logs** tab: click the bug icon in the preview toolbar and switch tabs. It shows your script's lines (marked `[script]`) and the platform's own — session starts, crashes, budget violations — for the last hour up to the last day, and a script failure lights the bug icon by itself. For values you want to watch continuously, a state key still works well:
+`server.log(...)` output appears in the editor's **Server logs** tab: click the bug icon in the preview toolbar and switch tabs. It shows your script's lines (marked `[script]`) and the platform's own — session starts, crashes, budget violations — for the last hour up to the last day, and a script failure lights the bug icon by itself. With the [Portals plugin](https://portals.to/documentation/web-games/editor-plugins), your AI editor reads the same logs through its `get_web_game_server_logs` tool. For values you want to watch continuously, a state key still works well:
 
 ```js
 server.setState("server:debug", { readyCount: ready.size, at: Date.now() });

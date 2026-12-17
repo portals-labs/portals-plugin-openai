@@ -38,7 +38,7 @@ The sandbox limits are load-bearing here, not commentary. The 50 ms timer floor 
 
 - **Test the shipped file on a virtual clock.** The built `server.js` is a plain script talking to one `server` global — mock that global, run the file in `node:vm`, and ninety seconds of gameplay land in milliseconds, deterministically. The mock must also fake `Date.now()`, since the tick measures real elapsed time against it. Drive the lobby, a match, the fallback, and a hot swap through it; exit non-zero on the first failed expectation. Publish-and-preview is too slow a loop for physics.
 - **Editor preview** runs the draft's `server.js` against a real session; two preview panes (the 2p device) are a two-player match on one screen.
-- **Server logs** — the script's own `server.log(...)` lines (marked `[script]`) and the platform's (session starts, crashes, `script fatal`) — appear under the preview's bug icon in the **Server logs** tab. Fleet failures light the icon on their own.
+- **Server logs** — the script's own `server.log(...)` lines (marked `[script]`) and the platform's (session starts, crashes, `script fatal`) — appear under the preview's bug icon in the **Server logs** tab. Fleet failures light the icon on their own. The `get_web_game_server_logs` tool reads the same logs: reproduce, then read once — it is rate limited, so never poll.
 - **Local dev sessions** get the **published** server script, never the one on disk — so a draft has no server there, which exercises exactly the fallback rung the design must keep working. `net.getState("server:...")` in the console says which world you are in.
 
 ## Related

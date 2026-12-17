@@ -37,7 +37,7 @@ Going without is for the narrow cases where nothing is contested — purely cosm
 
 Iterate in the editor preview — it runs the draft script against a real session, so two tabs can exercise the whole flow before publishing. Sessions joined from a local dev server with a dev token also get a server, but it runs the **published** `server.js` fetched from the live release, never from the local machine; use local sessions to develop the client against published server behavior.
 
-`server.log(...)` output appears in the editor's **Server logs** tab — click the bug icon in the preview toolbar and switch tabs. It shows the script's own lines (marked `[script]`) alongside the platform's — session starts, crashes, budget violations — for the last hour up to the last day, and a script failure lights the bug icon by itself. For values worth watching continuously, a `server:debug` state key still works well.
+`server.log(...)` output appears in the editor's **Server logs** tab — click the bug icon in the preview toolbar and switch tabs. It shows the script's own lines (marked `[script]`) alongside the platform's — session starts, crashes, budget violations — for the last hour up to the last day, and a script failure lights the bug icon by itself. Read the same logs yourself with the `get_web_game_server_logs` tool: reproduce the problem in the preview or the game, then read once (120 reads an hour, shared with the editor tab; never poll). For values worth watching continuously, a `server:debug` state key still works well.
 
 ## Related
 

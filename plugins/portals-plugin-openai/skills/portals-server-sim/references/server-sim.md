@@ -201,7 +201,7 @@ Drive the lobby, a simulated match, the fallback and a hot swap through it; exit
 ## Debugging live
 
 - The **editor preview** runs your draft's `server.js` against a real session — two preview panes (the 2p device) are a two-player match on one screen.
-- **Server logs** from both your script (`server.log(...)`, shown as `[script]`) and the platform around it (session starts, crashes, `script fatal` lines) appear in the editor: open the preview's bug icon and switch to the **Server logs** tab. Fleet failures light the icon on their own.
+- **Server logs** from both your script (`server.log(...)`, shown as `[script]`) and the platform around it (session starts, crashes, `script fatal` lines) appear in the editor: open the preview's bug icon and switch to the **Server logs** tab. Fleet failures light the icon on their own. With the [Portals plugin](https://portals.to/documentation/web-games/editor-plugins), your AI editor reads the same logs through its `get_web_game_server_logs` tool.
 - **Local dev sessions** (via a [dev token](https://portals.to/documentation/web-games/multiplayer-and-voice#test-multiplayer-locally)) get the **published** server script, never the one on your disk — so a draft has no server there, which exercises exactly the fallback rung your design must keep working. `net.getState("server:...")` in the console tells you which world you are in.
 
 ## The shape of it

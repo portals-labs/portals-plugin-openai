@@ -32116,6 +32116,28 @@ async function listWebGameChangelog(gameId) {
 async function saveWebGameChangelogDraft(input) {
   return arcadeRequest("/api/v2/arcade/changelog", { method: "POST", body: { ...input, action: "save" } });
 }
+var SERVER_LOG_WINDOW_MINUTES = [60, 180, 360, 1440];
+var SERVER_LOG_MAX_EVENTS = 500;
+function isServerLogEvent(raw) {
+  return !!raw && typeof raw === "object" && typeof raw.timestamp === "number" && Number.isFinite(raw.timestamp) && typeof raw.source === "string" && typeof raw.region === "string" && typeof raw.channel === "string" && typeof raw.message === "string" && typeof raw.level === "string";
+}
+async function getWebGameServerLogs(gameId, windowMinutes) {
+  const path = `/api/v2/arcade/server-logs?gameId=${encodeURIComponent(gameId)}&windowMinutes=${windowMinutes}`;
+  const data = await arcadeRequest(path, { method: "GET" });
+  if (!data || !Array.isArray(data.events) || !data.events.every(isServerLogEvent) || typeof data.incomplete !== "boolean") {
+    throw new ArcadeApiError(
+      "UNEXPECTED_RESPONSE: the server logs came back in a shape this plugin does not read.",
+      "UNEXPECTED_RESPONSE",
+      200,
+      null
+    );
+  }
+  return {
+    events: data.events,
+    windowMinutes: typeof data.windowMinutes === "number" ? data.windowMinutes : windowMinutes,
+    incomplete: data.incomplete
+  };
+}
 var TRAILER_LOOP_PATH = "/api/v2/play/trailer-loop";
 async function getTrailerLoop(gameId) {
   const view = toWebGameTrailerLoop(
@@ -32794,6 +32816,40 @@ async function writePortalsGameId(project, gameId) {
   if (next === project.configText) return false;
   await (0, import_promises3.writeFile)(project.configPath, next);
   return true;
+}
+
+// src/server-logs.ts
+var SERVER_LOG_OUTPUT_MAX_CHARS = 4e4;
+var SERVER_LOG_MESSAGE_MAX_CHARS = 2048;
+var SERVER_LOG_LINE_FORMAT = "<time, ISO UTC> <source> <region> <channel> [ERROR] <message>";
+function formatServerLogLine(event) {
+  const message = event.message.length > SERVER_LOG_MESSAGE_MAX_CHARS ? `${event.message.slice(0, SERVER_LOG_MESSAGE_MAX_CHARS)}\u2026 (cut)` : event.message;
+  return [
+    new Date(event.timestamp).toISOString(),
+    event.source,
+    event.region,
+    event.channel || "-",
+    ...event.level === "error" ? ["ERROR"] : [],
+    message
+  ].join(" ");
+}
+function renderServerLogs(events, maxChars = SERVER_LOG_OUTPUT_MAX_CHARS) {
+  const lines = [];
+  let used = 0;
+  for (const event of [...events].reverse()) {
+    const line = formatServerLogLine(event);
+    if (lines.length > 0 && used + line.length > maxChars) break;
+    lines.push(line);
+    used += line.length;
+  }
+  lines.reverse();
+  const sources = {};
+  let errors = 0;
+  for (const event of events) {
+    sources[event.source] = (sources[event.source] ?? 0) + 1;
+    if (event.level === "error") errors += 1;
+  }
+  return { lines, omittedOlder: events.length - lines.length, errors, sources };
 }
 
 // src/web-game-bundle.ts
@@ -35126,6 +35182,99 @@ ${htmlSnippet}`,
             "On RATE_LIMITED, minting is capped at 30 per hour for a game owner; reuse the token you already have until it expires."
           ],
           { game_id: rawGameId }
+        );
+      }
+    }
+  );
+  server2.registerTool(
+    "get_web_game_server_logs",
+    {
+      annotations: {
+        readOnlyHint: true,
+        idempotentHint: true,
+        openWorldHint: false,
+        destructiveHint: false
+      },
+      description: `Read a web game's multiplayer server logs: the same lines as the Server logs tab under the editor preview's bug icon, from every region. Two sources, merged in time order: "game" is the room server (players and the server script joining and leaving, kicks, rooms closing, a room losing its server script, rejected scores); "runner" is the server that runs the game's server.js (sessions starting and ending, the script's own server.log(...) output marked [script], \`script fatal\` when it throws or breaks a sandbox limit, room violations, dropped oversize sends and invalid state writes). Lines the fleet marks as failures carry ERROR. Covers the editor preview, draft links, the published game and local dev-token sessions (channels prefixed dev:). Portals returns at most the newest 500 lines in the window. For the game's owner or a collaborator admin. Each call reads live and counts toward 120 reads an hour per account and per game, shared with the editor tab \u2014 reproduce the problem first, then read once; don't poll.`,
+      inputSchema: {
+        gameId: external_exports.string().describe("Web game to read the logs of (from list_web_games)."),
+        windowMinutes: external_exports.literal([...SERVER_LOG_WINDOW_MINUTES]).optional().describe("How far back to read, in minutes: 60 (default), 180, 360 or 1440 (a day).")
+      }
+    },
+    async ({ gameId: rawGameId, windowMinutes: rawWindow }) => {
+      const gameId = rawGameId?.trim();
+      const windowMinutes = rawWindow ?? SERVER_LOG_WINDOW_MINUTES[0];
+      if (!gameId) {
+        return errorResult(
+          "get_web_game_server_logs",
+          "GAME_ID_REQUIRED",
+          "gameId is required.",
+          "No logs were read.",
+          ["Call list_web_games to find the gameId."]
+        );
+      }
+      try {
+        const logs = await getWebGameServerLogs(gameId, windowMinutes);
+        const rendered = renderServerLogs(logs.events);
+        const returned = logs.events.length;
+        const sinceIso = new Date(Date.now() - logs.windowMinutes * 6e4).toISOString();
+        const nextSteps = [];
+        if (returned === 0) {
+          nextSteps.push(
+            `No server lines in the last ${logs.windowMinutes} minutes. Lines appear only while a multiplayer session runs on Portals: join the game in the editor preview (it runs the draft's server.js), on a draft link, in the published game, or from a local build with a dev token (which runs the published server.js), reproduce the problem, then read again.`
+          );
+          if (logs.windowMinutes < 1440) {
+            nextSteps.push("For an older session, read again with a larger windowMinutes, up to 1440.");
+          }
+        }
+        if (logs.incomplete) {
+          nextSteps.push(
+            "Some regions or log groups were not read to the end, so lines may be missing. Read again in a minute."
+          );
+        }
+        if (returned >= SERVER_LOG_MAX_EVENTS) {
+          nextSteps.push(
+            `Portals returned its maximum of ${SERVER_LOG_MAX_EVENTS} lines, the newest in the window; older lines were not returned. Read right after reproducing a problem so its lines are among the newest.`
+          );
+        }
+        if (rendered.omittedOlder > 0) {
+          nextSteps.push(
+            `The ${rendered.omittedOlder} oldest of the ${returned} lines were left out to keep this answer short. The editor's Server logs tab shows all of them.`
+          );
+        }
+        if (rendered.errors > 0) {
+          nextSteps.push(
+            "Start with the ERROR lines. For a runner `script fatal`, fix server.js, push it, and reload the editor preview: the preview swaps its running server to the draft's script, while live sessions keep the published one until the next publish."
+          );
+        }
+        return successResult(
+          "get_web_game_server_logs",
+          returned === 0 ? `No server log lines for web game ${gameId} in the last ${logs.windowMinutes} minutes.` : `Read ${returned} server log lines for web game ${gameId} from the last ${logs.windowMinutes} minutes${rendered.errors > 0 ? `, ${rendered.errors} of them errors` : ""}${rendered.omittedOlder > 0 ? `; showing the newest ${rendered.lines.length}` : ""}.`,
+          {
+            game_id: gameId,
+            window_minutes: logs.windowMinutes,
+            since_iso: sinceIso,
+            returned,
+            shown: rendered.lines.length,
+            omitted_older: rendered.omittedOlder,
+            incomplete: logs.incomplete,
+            errors: rendered.errors,
+            sources: rendered.sources,
+            format: SERVER_LOG_LINE_FORMAT,
+            lines: rendered.lines
+          },
+          nextSteps
+        );
+      } catch (error51) {
+        const code = error51 instanceof ArcadeApiError ? error51.code : "SERVER_LOGS_READ_FAILED";
+        const nextSteps = code === "INVALID_TOKEN" ? ["Call authenticate, then read again."] : code === "FORBIDDEN" ? ["Only the game's owner or a collaborator admin can read its server logs. Ask the owner to add this account as an admin, or read from the owner's account."] : code === "NOT_FOUND" ? ["No web game has that id. Call list_web_games to find it."] : code === "PROJECT_DELETING" ? ["This game is being deleted; its logs can no longer be read."] : code === "RATE_LIMITED" ? ["Server logs can be read 120 times an hour per account and per game, shared with the editor's Server logs tab. Wait a few minutes, then read once."] : code === "LOGS_UNAVAILABLE" ? ["Portals could not read the logs right now. Try again shortly."] : ["Check authentication and the gameId (list_web_games), then try again."];
+        return errorResult(
+          "get_web_game_server_logs",
+          code,
+          toErrorMessage(error51),
+          "No logs were read.",
+          nextSteps,
+          { game_id: gameId, window_minutes: windowMinutes }
         );
       }
     }
@@ -37573,6 +37722,7 @@ Every game declares player support before it can publish \u2014 singleplayer, or
 - Rate limits: ~20 broadcasts and ~10 state writes per player per second. Sample input on a 100\u2013150 ms interval; never send per-frame.
 - No automatic reconnection: on status "disconnected", show a rejoin button that calls join() again.
 - Default multiplayer games to a server-simulated design \u2014 a root server.js runs the game's simulation on Portals servers (see the portals-server-sim skill); at minimum ship a server-script referee. Validate every incoming message's kind and shape either way; only purely cosmetic shared spaces and slow turn-based games should ship trust-light.
+- Debug server.js and room failures with get_web_game_server_logs: after reproducing the problem in the editor preview or the game, it returns the room server's lines and the runner's \u2014 the script's server.log(...) output marked [script], script fatal, room violations \u2014 from the last hour up to a day. It is rate limited (120 reads an hour, shared with the editor's Server logs tab): read once per reproduction, never poll.
 
 Text chat rides the same relay with a kind field, e.g. net.send({ kind: "chat", text }). Render chat with textContent, never innerHTML; cap text length (e.g. 300 chars) on both send and receive. For history late joiners see, keep a rolling array in shared state (slice to the last ~20 entries).
 

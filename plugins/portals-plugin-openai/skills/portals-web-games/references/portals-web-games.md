@@ -130,6 +130,7 @@ Every game declares player support before it can publish — singleplayer, or mu
 - Rate limits: ~20 broadcasts and ~10 state writes per player per second. Sample input on a 100–150 ms interval; never send per-frame.
 - No automatic reconnection: on status "disconnected", show a rejoin button that calls join() again.
 - Default multiplayer games to a server-simulated design — a root server.js runs the game's simulation on Portals servers (see the portals-server-sim skill); at minimum ship a server-script referee. Validate every incoming message's kind and shape either way; only purely cosmetic shared spaces and slow turn-based games should ship trust-light.
+- Debug server.js and room failures with get_web_game_server_logs: after reproducing the problem in the editor preview or the game, it returns the room server's lines and the runner's — the script's server.log(...) output marked [script], script fatal, room violations — from the last hour up to a day. It is rate limited (120 reads an hour, shared with the editor's Server logs tab): read once per reproduction, never poll.
 
 Text chat rides the same relay with a kind field, e.g. net.send({ kind: "chat", text }). Render chat with textContent, never innerHTML; cap text length (e.g. 300 chars) on both send and receive. For history late joiners see, keep a rolling array in shared state (slice to the last ~20 entries).
 
