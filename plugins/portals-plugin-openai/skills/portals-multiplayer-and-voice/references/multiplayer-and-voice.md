@@ -89,6 +89,8 @@ The game still owns what happens after that player arrives. Multiplayer games mu
 - choose an explicit admission experience, such as spawning now, spectating, or waiting for the next round; and
 - reconstruct the current match from `join().state` or server-owned shared state. Transient `send()` events are not replayed.
 
+A late player's `session.party` is the same as the rest of their party's, so a game that keeps a party on one team can tell where to put them. See [Know which party a player is in](https://portals.to/documentation/web-games/portals-sdk#know-which-party-a-player-is-in).
+
 Portals cannot see a private sub-lobby name chosen only inside the game with `net.join({ channel })`. If late party members must follow a particular match, put its stable match code in the game-page URL (`?channel=match-x7q2`) and call `net.join()` without another subchannel, or derive the nested channel deterministically from that URL. Do not generate a one-off nested channel that only the first player's tab knows.
 
 ## Declare player support

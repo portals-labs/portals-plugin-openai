@@ -13,7 +13,7 @@ Before creating or changing a game, read [references/portals-web-games.md](refer
 
 For the full official documentation on one subsystem, use the dedicated skill instead of guessing at the API:
 
-- `portals-sdk` — identity, saved progress, casual scores, leaderboards, host context, the loading screen (`Portals.loading`).
+- `portals-sdk` — identity, the player's party (`session.party`), saved progress, casual scores, leaderboards, host context, the loading screen (`Portals.loading`).
 - `portals-multiplayer-and-voice` — `Portals.net` sessions and channels, text chat, `Portals.voice`, dev-token local testing.
 - `portals-server-scripts` — a root `server.js` referee for lobbies, ready checks, authoritative countdowns, and kicking.
 - `portals-server-sim` — running the game simulation itself on the server: shared physics, snapshots, client prediction, and fallback to host authority.

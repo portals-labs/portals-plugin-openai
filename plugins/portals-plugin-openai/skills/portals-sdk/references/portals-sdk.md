@@ -2,7 +2,7 @@
 
 Source: [https://portals.to/documentation/web-games/portals-sdk](https://portals.to/documentation/web-games/portals-sdk) — verbatim copy of the official Portals documentation.
 
-The Portals SDK connects a hosted web game to the Portals player and host. It supports identity, saved progress, casual scores, leaderboard reads, analytics events, game-specific Coin products, and closing the game from either standalone or in-room play. For setup and the complete purchase contract, see [Sell game products for Coins](https://portals.to/documentation/web-games/in-game-coins). For real-time multiplayer, in-game text chat, and voice chat, see [Multiplayer, Chat, and Voice](https://portals.to/documentation/web-games/multiplayer-and-voice). To put the player's Portals avatar in a Three.js game — wearables, animation and a character controller — see [Portals Avatars](https://portals.to/documentation/web-games/guardian-avatars).
+The Portals SDK connects a hosted web game to the Portals player and host. It supports identity, the player's party, saved progress, casual scores, leaderboard reads, analytics events, game-specific Coin products, and closing the game from either standalone or in-room play. For setup and the complete purchase contract, see [Sell game products for Coins](https://portals.to/documentation/web-games/in-game-coins). For real-time multiplayer, in-game text chat, and voice chat, see [Multiplayer, Chat, and Voice](https://portals.to/documentation/web-games/multiplayer-and-voice). To put the player's Portals avatar in a Three.js game — wearables, animation and a character controller — see [Portals Avatars](https://portals.to/documentation/web-games/guardian-avatars).
 
 Portals injects the SDK into every processed preview and published bundle. Your project includes it from its own game origin:
 
@@ -94,7 +94,7 @@ async function start() {
 start().catch(console.error);
 ```
 
-`session.context` is `standalone` on a game page and `room` when the same game is open inside a Portals room. `session.matchmaking` is non-null when the player arrived through a Portals-managed lobby — see [managed lobbies](https://portals.to/documentation/web-games/multiplayer-and-voice#managed-lobbies-and-matchmaking).
+`session.context` is `standalone` on a game page and `room` when the same game is open inside a Portals room. `session.matchmaking` is non-null when the player arrived through a Portals-managed lobby — see [managed lobbies](https://portals.to/documentation/web-games/multiplayer-and-voice#managed-lobbies-and-matchmaking). `session.party` names the Portals party the player is playing with — see [Know which party a player is in](#know-which-party-a-player-is-in).
 
 ## Show your game as soon as it's ready
 
@@ -393,6 +393,26 @@ for (const entry of board.entries) {
 
 Always submit milliseconds. A value in seconds still ranks in the right order but displays as a fraction of a second on the game page.
 
+## Know which party a player is in
+
+From SDK 1.27.0, `session.party` tells your game which Portals party the player is playing with. Everyone in the party who has your game open gets the same value, so your game can put them together: as the room name on your own multiplayer server, or, sent to the other players, to keep a party on one team.
+
+```js
+const session = await Portals.ready();
+if (session.party) joinRoom(session.party);
+
+Portals.party.onChange((party) => {
+  if (party) joinRoom(party);
+  else leaveRoom();
+});
+```
+
+- `session.party` is set while your game is the one the player's party is playing: the party started it together, the player followed a party member in with **Join Game**, or the player opened it themselves. It is `null` while the rest of their party plays a different game, when the player isn't in a party (a signed-out player who hasn't joined one), and outside Portals.
+- It doesn't mean the player has company. Every signed-in player has a party, and a player on their own is a party of one.
+- It can be `null` when your game starts and arrive a moment later, for example when the player opened your game on their own. It changes when the player moves to another party. Follow `Portals.party.onChange`, which fires once for each change, or read the current value with `Portals.party.current()`.
+- It is the party's id **in your game**. Another game sees a different id for the same party, so it can't be used to follow a party across games. It isn't the party's Portals link either, so nobody can join a party with it. To invite friends, players share the game page from Portals.
+- `Portals.net` already brings a party into the same session (see [Design for party members who join late](https://portals.to/documentation/web-games/multiplayer-and-voice#design-for-party-members-who-join-late)). A game on Portals multiplayer needs `session.party` only to tell which players came together.
+
 ## Record analytics events
 
 Every play of your published game is already counted: sessions, active and new players, and play time. The **Analytics** tab that shows them is in preview and is hidden by default. To open it, add `?analytics=1` to your game's page in My Games, for example `https://portals.to/my-games/web/<gameId>?analytics=1&tab=analytics`. The tab stays visible while that parameter is in the URL.
@@ -441,12 +461,14 @@ Outside Portals, and until the host answers, `get()` returns the defaults.
 
 | Method                                                | Result                                                                  |
 | ----------------------------------------------------- | ----------------------------------------------------------------------- |
-| `Portals.ready()`                                     | Resolves to the current player, host context, and private board.        |
+| `Portals.ready()`                                     | Resolves to the current player, host context, private board, and party. |
 | `Portals.getPlayer()`                                 | Resolves to the latest player.                                          |
 | `Portals.player.get()`                                | Reads the current public username and playable `/avatar` look.          |
 | `Portals.avatar.openPicker()`                         | Opens trusted global avatar UI and resolves to the refreshed profile.   |
 | `Portals.identity.requestLogin()`                     | Opens Portals sign-in when needed and resolves to the signed-in player. |
 | `Portals.identity.onChange(listener)`                 | Subscribes to player changes and returns an unsubscribe function.       |
+| `Portals.party.current()`                             | Resolves to the player's party in this game, or `null`.                 |
+| `Portals.party.onChange(listener)`                    | Follows the player's party in this game; returns an unsubscribe function. |
 | `Portals.matchmaking.current()`                       | Resolves to the managed-match context, or `null` in a casual session.   |
 | `Portals.matchmaking.onChange(listener)`              | Subscribes to managed-match phase changes; returns an unsubscribe.      |
 | `Portals.saveState(data)`                             | Saves JSON state for the signed-in player.                              |
