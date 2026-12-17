@@ -1,6 +1,6 @@
 ---
 name: portals-pose-tuner
-description: Tune procedural animation live inside a Portals web game with the Pose Tuner dev tool — carry tables, grip offsets, recoil shares, forced pose inputs, and a 3D gizmo for bone rotations, bone positions and held-weapon placement, exported as a paste-ready diff or a boneAdjust map. Use when tuning aimWeapon numbers, weapon carry or ADS poses, boneAdjust maps, ragdoll or IK constants, or any hand-tuned animation table; when placing a gun, torch, tool, thrown item or any other held or pickable object in the character's hand; when a game needs createPoseTuner, _portals/dev/pose-tuner.js, attachBoneEditor, targets/fold, tuner.apply, tuner.dt, tuner.table, or avatars.onAfterUpdate; and when adding the free-cam and no-pause-screen support a tuning session requires.
+description: Tune procedural animation live inside a Portals web game with the Pose Tuner dev tool — carry tables, grip offsets, recoil shares, forced pose inputs, and a 3D gizmo for bone rotations, bone positions and held-weapon placement, exported as a paste-ready diff or a boneAdjust map. Use when tuning aimWeapon numbers, weapon carry or ADS poses, boneAdjust maps, ragdoll or IK constants, or any hand-tuned animation table; when placing a gun, torch, tool, thrown item or any other held or pickable object in the character's hand; when a game needs createPoseTuner, _portals/dev/pose-tuner.js, attachBoneEditor, targets/fold, tuner.apply, tuner.dt, tuner.table, tuner.attachFreecam, or avatars.onAfterUpdate; and when wiring the tuner's built-in freecam and the no-pause-screen support a tuning session requires.
 ---
 
 # Pose Tuner
@@ -68,13 +68,13 @@ Four rules that make targets behave:
 - **A target declares one `mode`.** To move *and* rotate the same object, register two entries against the same `getObject`, as above.
 - **Bind the table it folds into with `tuner.table()` too.** Sliders bound that way refresh after every fold, so the gizmo and the numbers stay one view of one value — and the drag lands in `Copy changes` with everything else.
 
-`fold` receives `(object, poseId, mode)`, and `poseId` is whichever stance is active, so one target covers the hip mount, the ADS mount and every other pose as long as it folds into a per-pose table.
+`fold` receives `(object, poseId, mode)`, and `poseId` is the panel's selected pose, so one target covers the hip mount, the ADS mount and every other pose as long as it folds into a per-pose table the game reads by that same pose. A table the game keys by its own live state (a two-handed weapon is always in its heavy stance) must resolve that key itself and ignore `poseId` — see the reference.
 
 ## Two things the game MUST add while the tuner is on
 
 Both follow from the panel being a DOM overlay: reaching for a slider means leaving pointer lock, and the default behaviour of a normal third-person game turns that into a dead session.
 
-**1. Suppress every pause screen.** A game that pauses on pointer-lock exit, window blur, or Escape covers the viewport and stops the loop the moment you touch the panel — which is the exact frame you were trying to judge. While the tuner exists, keep rendering and skip the overlay entirely. Do not treat a click back onto the canvas as "resume" either; in edit mode that click is a bone pick, which is what `tuner.capturing` reports.
+**1. Suppress every pause screen.** A game that pauses on pointer-lock exit, window blur, or Escape covers the viewport and stops the loop the moment you touch the panel — which is the exact frame you were trying to judge. While the tuner exists, keep rendering and skip the overlay entirely. Do not treat a click back onto the canvas as "resume" either; in edit mode that click is a bone pick, and under the freecam a right-drag looks — both are what `tuner.capturing` reports.
 
 ```js
 function shouldPause() {
@@ -84,19 +84,22 @@ function shouldPause() {
 if (!tuner?.capturing) resumeFromPause();  // canvas click — a pick, not a resume
 ```
 
-**2. Add a free camera.** A pose is judged from angles gameplay never gives you — down the barrel, from the side, behind the shoulder, under the chin. Bind a key that detaches the camera from the character controller and flies it (WASD + drag-look, character frozen in the stance you activated), call `controller.setEnabled(false)` while it is on so WASD flies instead of walking the character out of the pose, and hand the same rig to the bone editor's `orbit` callbacks so right-drag and wheel keep working once edit mode owns the canvas:
+**2. Wire the built-in freecam.** A pose is judged from angles gameplay never gives you — down the barrel, from the side, behind the shoulder, under the chin. Do not build a fly camera: `tuner.attachFreecam` adds one (WASD flies, Q/E sink/rise, right-drag looks, wheel scales speed, on its own clock so it keeps flying while the game is paused), toggled from the panel's Camera section. The game's part is to stand its own movement down in `onToggle`, so WASD flies instead of walking the character out of the pose, and to call `update()` last in the frame, after every game-side camera write:
 
 ```js
-tuner.attachBoneEditor({
-  /* … */
-  orbit: { look: (dx, dy) => freeCam.look(dx, dy), zoom: (dy) => freeCam.dolly(dy) },
+const freecam = tuner.attachFreecam({
+  THREE, camera, domElement: renderer.domElement,
+  onToggle: (on) => controller.setEnabled(!on),
 });
+freecam.update(); // right before renderer.render(...)
 ```
+
+The freecam owns right-drag and the wheel while it flies; the bone editor's optional `orbit` callbacks only run while it is off.
 
 ## Rules
 
 - The panel is a tuning surface, never a data format. What it produces is a paste-ready diff for the committed source; the committed source stays the source of truth.
 - Export diffs are measured against what the code held at bind time, so a persisted edit from an earlier session still reads as changed — nothing tuned can silently fail to make it back.
 - Bone rotations export as `boneAdjust` and paste straight into clip registration. Bone **positions** do not — `boneAdjust` cannot bake them, so apply them at runtime.
-- The gizmo needs `three/addons/controls/TransformControls.js`, a hosted addon from Portals avatar SDK 0.42.0. On an older pin the import fails, the editor falls back to sliders, and only a `console.warn` says so.
+- The gizmo needs `three/addons/controls/TransformControls.js`, part of the managed Three.js runtime (hosted previews and the managed import map). Without it the editor falls back to sliders, and a failed import says so only in a `console.warn`.
 - Bones a later procedural pass rewrites (an IK'd arm, an aim-bent spine) show that pass, not the edit. Tune those through their tables instead.

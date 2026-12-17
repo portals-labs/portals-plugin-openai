@@ -210,6 +210,13 @@ A real purchase needs more than correct code. All of the following must hold, an
 
 The owner sees all of it, with the specific blocker and next action, at **portals.to/my-games → Economy**. `ECONOMY_UNAVAILABLE` or `NOT_READY` from an otherwise correct game means one of these is unmet; report it rather than rewriting working purchase code.
 
+## Limits and payouts
+
+- Product price: 10–5,400 Coins. Per buyer and game: 13,500 Coins per UTC day. Per buyer across games: 27,000 Coins per UTC day.
+- Product, game, creator, buyer, and platform controls can pause purchase, consume, or refund independently.
+- Support refunds restore the exact original Coin provenance. If a creator already spent the proceeds, Portals still refunds the player and records the creator recovery exposure.
+- Creators receive 100% of the Coins from a posted third-party game sale. Owner test purchases are the exception: the creator receives 0 Coins and Portals retains the full price. This is not a promise of a fixed USD value. Cash-out is closed, and no creator-facing conversion rate or cash-out quote is published.
+
 ## Trust
 
 The economy is server-authoritative and must stay that way:

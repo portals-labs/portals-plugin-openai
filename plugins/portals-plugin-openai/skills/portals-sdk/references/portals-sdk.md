@@ -2,7 +2,7 @@
 
 Source: [https://portals.to/documentation/web-games/portals-sdk](https://portals.to/documentation/web-games/portals-sdk) — verbatim copy of the official Portals documentation.
 
-The Portals SDK connects a hosted web game to the Portals player and host. It supports identity, the player's party, saved progress, casual scores, leaderboard reads, analytics events, game-specific Coin products, and closing the game from either standalone or in-room play. For setup and the complete purchase contract, see [Sell game products for Coins](https://portals.to/documentation/web-games/in-game-coins). For real-time multiplayer, in-game text chat, and voice chat, see [Multiplayer, Chat, and Voice](https://portals.to/documentation/web-games/multiplayer-and-voice). To put the player's Portals avatar in a Three.js game — wearables, animation and a character controller — see [Portals Avatars](https://portals.to/documentation/web-games/guardian-avatars).
+The Portals SDK connects a hosted web game to the Portals player and host. It supports identity, the player's party, saved progress, casual scores, leaderboard reads, round results, analytics events, game-specific Coin products, and closing the game from either standalone or in-room play. For setup and the complete purchase contract, see [Sell game products for Coins](https://portals.to/documentation/web-games/in-game-coins). For real-time multiplayer, in-game text chat, and voice chat, see [Multiplayer, Chat, and Voice](https://portals.to/documentation/web-games/multiplayer-and-voice). To put the player's Portals avatar in a Three.js game — wearables, animation and a character controller — see [Portals Avatars](https://portals.to/documentation/web-games/guardian-avatars).
 
 Portals injects the SDK into every processed preview and published bundle. Your project includes it from its own game origin:
 
@@ -241,7 +241,7 @@ await Portals.saveState({
 
 ## Submit and read casual scores
 
-Anyone can post a score. A signed-in player is ranked under their Portals profile; a signed-out player is ranked under a name your game collects from them — see [Scores from signed-out players](https://portals.to/documentation/web-games/portals-sdk#scores-from-signed-out-players) below. Higher values rank first and, by default, only the best score for each player and mode is kept. Pass `{ replace: true }` as the third argument to store a score even when it is worse than the player's stored one — for a game whose score can legitimately go down.
+Anyone can post a score. A signed-in player is ranked under their Portals profile; a signed-out player is ranked under a name your game collects from them — see [Scores from signed-out players](#scores-from-signed-out-players) below. Higher values rank first and, by default, only the best score for each player and mode is kept. Pass `{ replace: true }` as the third argument to store a score even when it is worse than the player's stored one — for a game whose score can legitimately go down.
 
 A mode can rank the other way round. In **My Games → your game → Settings → Leaderboard ranking**, set a mode to **Lowest score** for golf strokes, move counts, or mistakes: the lowest value ranks first and a new submission replaces the player's stored score only when it is lower. A mode can also rank as a time; see [Time leaderboards](#time-leaderboards) below.
 
@@ -346,7 +346,7 @@ Some things to know:
 - Draft play keeps the split: `?draft=` and `?board=` together give you the draft side of that private leaderboard.
 - Deleting one deletes its scores with it.
 - A game may hold up to 50 private leaderboards.
-- A Portals admin resetting your whole leaderboard empties private leaderboards too, without archiving them as a version. The leaderboards themselves survive, so their links keep working.
+- If Portals resets your whole leaderboard, private leaderboards are emptied too, without being archived as a version. The leaderboards themselves survive, so their links keep working.
 
 ### Time leaderboards
 
@@ -413,9 +413,60 @@ Portals.party.onChange((party) => {
 - It is the party's id **in your game**. Another game sees a different id for the same party, so it can't be used to follow a party across games. It isn't the party's Portals link either, so nobody can join a party with it. To invite friends, players share the game page from Portals.
 - `Portals.net` already brings a party into the same session (see [Design for party members who join late](https://portals.to/documentation/web-games/multiplayer-and-voice#design-for-party-members-who-join-late)). A game on Portals multiplayer needs `session.party` only to tell which players came together.
 
+## Report how a round ended
+
+From SDK 1.26.0, your game can tell Portals how a round ended: who placed where, each player's score, and the mode. When friends play your game together as a party, Portals keeps the result with their session and shows the last round in their Lobby when they come back: the winner, the places and the scores.
+
+Report each round when it ends:
+
+```js
+await Portals.reportResult({
+  round: "3",
+  placements: [
+    { playerId: winner.playerId, place: 1, score: 1200 },
+    { playerId: runnerUp.playerId, place: 2, score: 900 },
+  ],
+});
+```
+
+| Field | Meaning |
+| --- | --- |
+| `placements` | 1 to 50 players, in any order. Each has a `playerId`, a `place` and, optionally, a `score`. |
+| `playerId` | The player's `playerId` as your game sees it: `Portals.getPlayer()` for this player, or the `playerId` of a `Portals.net` player. A signed-out player has none and can't be listed, so places may skip them. |
+| `place` | 1 for the winner, up to 50. Players who tie share a place: 1, 2, 2, 4. |
+| `score` | Optional. Any finite number. Omit it, or pass `null`, when your game keeps no score. |
+| `round` | Optional. Names the round within the session: up to 64 letters, numbers, hyphens or underscores, starting with a letter or number. Omit it when a session plays one round. |
+| `mode` | Optional. The mode played, with a score mode's rules. Defaults to `default`. |
+
+Portals records each round of a session once. In a party, every player's copy of your game may report the same round: Portals keeps the first and accepts identical copies. A game that plays several rounds in one session names each one, for example with its round number.
+
+The call resolves to what Portals did:
+
+| Receipt | Meaning |
+| --- | --- |
+| `{ recorded: true }` | Portals holds this result for the round. |
+| `{ recorded: false, reason: "not-party-session" }` | This play isn't a party's own session: solo play, the public session, a draft link, a lobby (matchmaking) session, or outside Portals. Nothing to fix. |
+| `{ recorded: false, reason: "already-reported" }` | The round already holds a different result, or one your server script reported. |
+
+A result is kept only for a party's own session. When two or more friends start your game together from Portals, their party gets a session of its own. Every player you list must be in that party and in that session; if one isn't, Portals refuses the whole result.
+
+`reportResult` rejects with a `TypeError` when the result is malformed, before anything is sent. When Portals refuses it, the error's `code` says why:
+
+| `error.code` | Meaning |
+| --- | --- |
+| `PLAYER_NOT_IN_SESSION` | A listed player isn't in this party's session. |
+| `TOO_MANY_ROUNDS` | The session already holds 50 rounds reported by players' games. |
+| `RATE_LIMITED` | More than 20 reports a minute from this player. Wait `error.retryAfter` seconds. |
+| `INVALID_RESULT` | The result is malformed. |
+| `UNAVAILABLE` | Portals couldn't record it. Try again later. |
+
+A result from `Portals.reportResult` comes from a player's copy of your game, so the party's Lobby says it was **reported by the game**. A game with a [server script](https://portals.to/documentation/web-games/server-scripts) should report from there with `server.reportResult`, which is authoritative.
+
+Either way, a result says how a round went and nothing more. Never use one to award Coins, prizes, access or anything else of value.
+
 ## Record analytics events
 
-Every play of your published game is already counted: sessions, active and new players, and play time. The **Analytics** tab that shows them is in preview and is hidden by default. To open it, add `?analytics=1` to your game's page in My Games, for example `https://portals.to/my-games/web/<gameId>?analytics=1&tab=analytics`. The tab stays visible while that parameter is in the URL.
+Every play of your published game is already counted: sessions, active and new players, and play time. Open **My Games → your game → Analytics** to see them. You can also link directly to the tab at `https://portals.to/my-games/web/<gameId>?tab=analytics`.
 
 Record your own events to see what players do in the game:
 
@@ -432,7 +483,11 @@ Portals.track("shop:open");
 
 For each event, the Analytics tab shows its daily count, unique players per day and across the selected range, and the most recent individual events with their properties. Choose **break down by** on an event to count its values of one property, for example completions per `level`. A breakdown counts events recorded from the moment you choose it, and keeps up to 50 distinct values per day; further values are counted as `(other)`.
 
+Every play session also records a built-in `portals:session_start` event. Its `platform` property says where the session was played: `web` on Portals, or `tiktok` when Portals also publishes your game as a TikTok mini game. TikTok play counts toward the same numbers, and you can ask, for example, "players by platform".
+
 Events from the editor preview and draft links are stored as test events. They appear in the event list when you turn on **show test events**, and never count toward the published game's numbers.
+
+To answer a question the charts don't cover, type it into **ask** at the top of the Analytics tab. For example: "how many players finished level 3 this week?", "level completions by character", or "funnel from tutorial_done to level_complete". Portals turns the question into one query over this game's individual events from the last 90 days. It shows the answer as a number, a daily trend, a breakdown by one property, a funnel of up to 5 events, or retention, together with a description of what it counted so you can check it. Retention ("how many players come back?") is the share of players new to your game who played again exactly 1, 3 and 7 days after their first session, counted in UTC days and only once that day is over. A player's first session is the earliest in the last 90 days. A guest who later signs in counts as a new player. Answers cover live events unless you ask about test plays, and include events recorded up to about 15 minutes ago. Each answer uses your plan's credits, usually 1, including a reply that explains why a question can't be answered from your events. Nothing is charged when the question can't be turned into a query or the query fails. Play time isn't included in these answers; the charts above show it.
 
 Days are UTC. Individual events are kept for 90 days; daily counts are kept for as long as the game exists. A game records at most 250,000 events per day, and the Analytics tab shows when that limit was reached. Events are reported by the player's browser, like casual scores: use them to understand your game, never to award currency, prizes, or access. Games published before SDK 1.14 need to be published again to use `Portals.track`.
 
@@ -457,6 +512,57 @@ Portals.preferences.on("change", (preferences) => applyEmoteSounds(preferences.e
 
 Outside Portals, and until the host answers, `get()` returns the defaults.
 
+## Report playtest performance
+
+From SDK 1.23.0, a game's creator and its collaborators can record a playtest of its draft: they switch recording on from the Portals controls while playing the draft link or the editor preview. Portals asks every player whether to record them. Only the person who started the recording can read it, on the game's playtests tab in My Games, and it is deleted 30 days after it stops.
+
+While a player is recorded, their game reports its performance through `Portals.playtest`:
+
+```js
+Portals.playtest.onChange((status) => {
+  if (status.recording && status.consented) startPerformanceRecorder();
+  else stopPerformanceRecorder();
+});
+const status = await Portals.playtest.getStatus();
+
+// About every 10 seconds while recorded, and once more when it stops
+// (within 15 seconds, for the frames up to the stop):
+await Portals.playtest.report(batch);
+```
+
+- A batch follows schema v1, `PortalsPlaytestBatch` in [portals.d.ts](https://portals.to/portals-sdk/portals.d.ts): frame timing, the worst lag spikes with the work inside each, marks, long tasks and errors. Times are epoch milliseconds on the player's clock. `seq` counts the batches of one recording from 0.
+- Span and mark names are 1 to 64 characters of `a-z`, `0-9` and `_ . : -`; a `detail` is at most 200 characters.
+- `report` rejects when the room is not recording or the player did not agree, when a batch is over 64 KB (65,536 bytes of its JSON as UTF-8) or does not match the schema, and when the game reports more than once every 5 seconds. A refused report is not retried: log it and keep playing.
+- Players add notes from the Portals controls; voice is not recorded. A player who stops being recorded has everything recorded of them deleted at once.
+- Outside a recorded draft room, `getStatus()` resolves to `{ recording: false, consented: false }`.
+
+## Look up real places
+
+From SDK 1.24.0, `Portals.maps` looks up addresses and real-world map data from OpenStreetMap, and landmarks from Wikipedia. A game cannot call those services itself, because its frame may connect only to its own origin. Instead, the Portals page hosting it asks Portals' backend:
+
+```js
+if (await Portals.maps.available()) {
+  const { results } = await Portals.maps.search("10 Downing Street, London");
+  const place = results[0];
+  const { elements, attribution } = await Portals.maps.area(Number(place.lat), Number(place.lon), 250);
+  buildLevelFrom(elements);
+  showCredit(attribution); // "© OpenStreetMap contributors"
+}
+```
+
+| Method | Result |
+| --- | --- |
+| `search(query)` | Up to five places matching an address or name, as Nominatim jsonv2 places. |
+| `reverse(lat, lon)` | The suburb or town a point is in, or `null` at sea. |
+| `area(lat, lon, radius)` | Everything mapped within a 50–300 m radius, as Overpass JSON elements with geometry inline. |
+| `landmark(name)` | The Wikipedia page a name opens, with misspellings followed, and where the place is. |
+
+- What a player types may be where they live. Portals logs, stores and caches none of it, and passes it to the services only to answer the lookup.
+- The services are shared and rate-limited. Searches are spaced one a second across all of Portals, so a search can take a few seconds. An area from a dense city block can take up to a minute; show the player that something is happening.
+- A lookup rejects with an error whose `code` is `MAPS_UNAVAILABLE`, `INVALID_REQUEST`, `RATE_LIMITED`, `UPSTREAM_BUSY`, `UPSTREAM_FAILED` or `UNEXPECTED_ERROR`. `RATE_LIMITED` and `UPSTREAM_BUSY` carry `retryAfter` in seconds; ask again after it, or give up and tell the player to try later.
+- Map data is © OpenStreetMap contributors, under the ODbL. A game that shows it must credit it: every OpenStreetMap answer carries `attribution` and `attributionUrl`.
+- Outside Portals, `available()` resolves to `false` and lookups reject with `MAPS_UNAVAILABLE`. Keep the game playable without them.
+
 ## API reference
 
 | Method                                                | Result                                                                  |
@@ -475,15 +581,23 @@ Outside Portals, and until the host answers, `get()` returns the defaults.
 | `Portals.loadState()`                                 | Loads JSON state or returns `null`.                                     |
 | `Portals.submitScore(score, mode?, options?)`         | Records a casual score; keeps the best for the mode's ranking unless `{ replace: true }`. A signed-out player needs `{ name }`. |
 | `Portals.getLeaderboard(options?)`                    | Reads up to 100 top casual scores. `{ board }` reads a private board.   |
+| `Portals.reportResult(result)`                        | Reports how a round of a party's session ended; resolves to a receipt.  |
 | `Portals.track(name, props?)`                         | Records an analytics event for the game's Analytics tab.                |
 | `Portals.loading.setProgress(fraction)`               | Fills the loading screen's progress bar (0 to 1).                       |
 | `Portals.loading.done()`                              | Says the first screen is drawn, so Portals shows the game.              |
 | `Portals.preferences.get()`                           | Reads the player's Portals settings, such as `emoteSounds`.             |
 | `Portals.preferences.on("change", handler)`           | Follows the player's settings while the game runs; `off` stops.         |
+| `Portals.playtest.getStatus()`                        | Whether this player is being recorded in a draft-room playtest.         |
+| `Portals.playtest.onChange(listener)`                 | Follows the recording status and returns an unsubscribe function.       |
+| `Portals.playtest.report(batch)`                      | Uploads one performance batch while this player is recorded.            |
 | `Portals.economy.getCatalog()`                        | Reads products frozen into the current release.                         |
 | `Portals.economy.getInventory()`                      | Reads this player's game-specific entitlements.                         |
 | `Portals.economy.purchase(sku)`                       | Opens Portals-owned Coin confirmation from a player action.             |
 | `Portals.economy.consume(sku, quantity, operationId)` | Idempotently uses a consumable grant.                                   |
+| `Portals.maps.available()`                            | Whether the host answers map lookups.                                   |
+| `Portals.maps.search(query)` / `reverse(lat, lon)`    | Finds an address or place, or the town a point is in (OpenStreetMap).   |
+| `Portals.maps.area(lat, lon, radius)`                 | Reads everything mapped within 50–300 m of a point (OpenStreetMap).     |
+| `Portals.maps.landmark(name)`                         | Finds a landmark's Wikipedia page and where it is.                      |
 | `Portals.quit()`                                      | Requests that the host close the game.                                  |
 
 TypeScript declarations are available at [portals.d.ts](https://portals.to/portals-sdk/portals.d.ts). They declare the global `Portals` object and every public SDK type.
@@ -495,3 +609,50 @@ Free games may read leaderboards and post scores while signed out; a signed-out 
 Every asynchronous method can reject when the host is unavailable, the request is invalid, access is missing, or a network operation fails. Catch errors at the player action that caused them and keep the game playable when an optional Portals feature is unavailable.
 
 Do not place Firebase tokens, API keys, payment details, or signed asset URLs in game code, saved state, score modes, logs, or leaderboard UI.
+
+## Screensharing in a Three.js scene
+
+SDK 1.19 adds `Portals.screenshare` on the standalone game page. The creator and current authorized game collaborators may present; admitted players may watch. A game cannot grant presenting permission itself. Screens are partitioned by game, session and `screenId`, with one presenter per screen. In managed games the host uses the exact connected matchmaking assignment.
+
+```js
+await Portals.ready();
+const screen = await Portals.screenshare.join({ screenId: "stage" });
+const surface = Portals.screenshare.createThreeTexture(THREE);
+const material = new THREE.MeshBasicMaterial({ map: surface.texture });
+const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.8), material);
+scene.add(mesh);
+
+shareButton.hidden = !screen.canPresent;
+shareButton.onclick = () => Portals.screenshare.start().catch(showError);
+stopButton.onclick = () => Portals.screenshare.stop().catch(showError);
+Portals.screenshare.on("status", state => {
+  audioLabel.textContent = state?.audio === "shared" ? "Shared audio" : "No shared audio";
+});
+
+// When this scene closes:
+async function disposeScreen() {
+  await Portals.screenshare.leave();
+  surface.dispose();
+  material.dispose();
+  mesh.geometry.dispose();
+  scene.remove(mesh);
+}
+```
+
+Call `start()` from a player click to open the browser's tab/window/screen chooser directly. Browsers that require a click in the host document show a compact inline **Share screen** action only after the direct call is rejected. Capture stops when the presenter clicks Stop sharing, uses the browser's stop control, leaves the scene, closes the game, or loses the media connection. Permission or lease-renewal failures also stop local capture; reconnecting requires another explicit start and chooser.
+
+Audio is requested but depends on the browser, OS and source. Enable **Share audio** when the browser offers it. `state().audio` reports the actual shared audio track; video-only capture stays usable and the host offers instructions to stop and retry with another source. This audio remains separate from `Portals.voice` microphone chat. Viewers may need to click **Enable sound** because of browser autoplay rules. `setVolume(0…1)` controls shared audio playback.
+
+Capture requests up to 3840×2160 at 30 fps, with a single resolution-preserving stream rather than lower-resolution simulcast layers. The actual source, browser and network determine delivered quality; bandwidth pressure can reduce frame rate or add compression. The host preserves aspect ratio on a fixed 3840×2160 surface. `createThreeTexture(THREE)` uploads transferred image bitmaps directly when supported, with a canvas fallback. `canvas()` draws frames on demand for other renderers. One transfer may be outstanding, and hidden host tabs pause frame copying. Dispose the texture handle when removing its surface.
+
+Small text remains small when a whole desktop fits onto a distant mesh. Give viewers a closer view or zoom into the texture using Three.js UV transforms; pan by changing `offset` within the visible bounds:
+
+```js
+// Show the middle third of the shared screen; reset with repeat(1, 1), offset(0, 0).
+surface.texture.repeat.set(1 / 3, 1 / 3);
+surface.texture.offset.set(1 / 3, 1 / 3);
+```
+
+`join({ screenId, channel? })`, `start()`, `stop()`, `leave()`, `state()`, `canvas()`, `setVolume(value)`, `createThreeTexture(THREE)`, and `on/off("status"|"frame", handler)` form the API. IDs use 1–32 letters, numbers, underscores or hyphens and start with a letter or number. One SDK instance watches one named screen at a time; call `leave()` before switching. `status` emits the current snapshot or `null` after disconnect, and `frame` emits the delivered frame dimensions.
+
+Desktop browser capture is required to present; browsers without display capture may still watch. Firefox and Safari can provide video-only capture. Shared system/window audio is offered only where the browser and OS support it; the SDK cannot add audio the browser omitted. Screen capture is unavailable in editor previews, room overlays, qualification hosts and standalone local dev-token sessions in this release. LiveKit Cloud is required for presenter-token revocation; a self-hosted media deployment fails closed.

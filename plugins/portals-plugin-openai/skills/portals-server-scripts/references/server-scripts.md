@@ -58,6 +58,30 @@ net.on("state", (key, value) => {
 
 **Kick.** `server.kick(sessionId)` disconnects that player from the session. Pass the `id` from the roster or a message's `fromId`.
 
+## Report a round's result
+
+`server.reportResult(result)` tells Portals how a round ended, with the same fields as [`Portals.reportResult`](https://portals.to/documentation/web-games/portals-sdk#report-how-a-round-ended): who placed where, each player's score, the mode and the round. It is the authoritative form. Portals knows the result came from your server script, so a party's Lobby shows it without "reported by the game", and it replaces anything a player's copy of the game reported for the same round. Nothing replaces it.
+
+Report each round once, when it ends:
+
+```js
+server.reportResult({
+  round: String(round),
+  placements: ranking.map((entry) => ({
+    playerId: entry.playerId,   // from server.players()
+    place: entry.place,         // 1 for the winner; a tie shares a place
+    score: entry.score,         // optional
+  })),
+});
+```
+
+- Name players by the `playerId` from `server.players()`. A signed-out player has none and can't be listed.
+- It returns nothing. Portals delivers the result with retries; a result it refuses is noted in the editor's **Server logs**.
+- The same rules apply as for the client form. Only a party's own session keeps results, every listed player must be in that party and session, and each round is kept once. A session records at most 50 rounds from your server script.
+- A server in a channel your game joins inside the party's session (`Portals.net.join({ channel })`) reports into that session too. Every room in the session shares its round names, so name rounds so they can't collide.
+
+A result says how a round went and nothing more. Never use one to award Coins, prizes, access or anything else of value.
+
 ## Messages from the server
 
 `server.send(data)` broadcasts to **all** players. On the client it arrives like any other message, but the sender's `fromId` will not match anyone in `net.players()` — the server is not in the roster. Recognize server messages by shape, not sender:
@@ -169,6 +193,7 @@ server.setState("server:debug", { readyCount: ready.size, at: Date.now() });
 | `server.getState(key?)` | Reads one key, or the full state object, from the local mirror. |
 | `server.players()` | Roster snapshot — the server itself is never in it. |
 | `server.kick(sessionId)` | Disconnects that player from the session. |
+| `server.reportResult(result)` | Reports how a round of a party's session ended; authoritative. |
 | `server.setTimeout(cb, ms)` / `server.setInterval(cb, ms)` | Sandbox timers (max 16 live, ≥ 50 ms intervals). |
 | `server.clearTimer(id)` | Cancels a timer from either function. |
 | `server.log(...values)` | Diagnostic logging, shown in the editor's Server logs tab. |

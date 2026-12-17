@@ -2,7 +2,11 @@
 
 Source: [https://portals.to/documentation/web-games/multiplayer-and-voice](https://portals.to/documentation/web-games/multiplayer-and-voice) — verbatim copy of the official Portals documentation.
 
-Hosted web games run in a sandbox with no outside network access: `fetch`, WebSocket, and WebRTC connections to other servers fail, and networking libraries cannot work. `Portals.net` and `Portals.voice` are the only multiplayer and voice transports — the Portals host page owns the real connections on the game's behalf.
+Hosted games use a sandbox that blocks external networking by default. `Portals.net` and `Portals.voice` provide managed multiplayer and voice through connections owned by the Portals host page.
+
+An existing game can keep its own multiplayer transport and connected services when Portals approves its exact secure WebSocket (`wss://`) or HTTPS (`https://`) origins for that game. Contact Portals support with the game link and each required hostname and port. Support configures the permissions for both preview and published play; no SDK migration, source edit or republish is needed solely to allow those connections. The permission covers that game's origins only, persists across republishes, and does not grant arbitrary network or remote-script access.
+
+After a permission change, fully reload the game; an older browser-cached build may need a hard refresh. Portals' message limits and guest identity contract below apply to `Portals.net`; external transports retain their provider's limits and their own identity/recovery behavior.
 
 Both come with the SDK your project already includes:
 
@@ -116,9 +120,11 @@ The declaration is separate from matchmaking profiles. Profiles govern how a man
 
 A multiplayer game can hand its whole lobby flow to Portals. When a game has **matchmaking profiles** in its settings, Portals runs the lobby experience outside the game: players browse open lobbies (player count, region, gamemode), start their own public or private lobby with a region choice, and a party leader's pick brings the whole party into one session. The game builds none of that UI — it receives players already routed to the right server.
 
-Each profile is one gamemode in the lobby list: its player-facing name, which visibilities are allowed (public, private, or both), min/max players and team size, whether the lobby appears in the server browser, whether players may join a match already in progress, and its start policy — `leader` (the lobby creator starts the match when ready) or `automatic` (the match starts itself once enough players are in). Profiles live in the game's settings (`matchmakingProfiles`) and are saved through the authenticated project-settings API behind My Games; My Games does not expose a form for them yet, and there is nothing to configure from game code.
+Each profile is one gamemode in the lobby list: its player-facing name, which visibilities are allowed (public, private, or both), min/max players and team size, whether the lobby appears in the server browser, whether players may join a match already in progress, and its start policy — `leader` (the lobby creator starts the match when ready) or `automatic` (the match starts itself once enough players are in). Profiles live in the game's settings (`matchmakingProfiles`), set through the same settings tooling used to publish the game; there is nothing to configure from game code.
 
 Two of those fields interact in a way that matters: **a party must fit inside one team**, so `teamSize` — not `maxPlayers` — is the effective cap on how many friends can enter together, and `maxPartySize` can never exceed it. For a free-for-all game, set `teamSize` equal to `maxPlayers` (one "team" that is simply the room) and give `maxPartySize` the same value unless you want a lower cap on group joins; leaving a team-shaped `teamSize` on an FFA quietly rejects larger parties with "that game does not support this party size" even though the match has room. Team assignment is not yet visible to game code, so for now `teamSize` has no effect beyond this seating rule.
+
+Profiles are **stamped into each published version**. Editing them in the game's settings changes what the *next* publish ships; the release players are on keeps the profile it was published with, and a lobby keeps the profile it was created under until it ends. So a profile change reaches players when you next publish — and any change to the live release's profile, however it is made, invalidates lobbies already in flight, so make it while nobody is mid-match.
 
 **Managed lobbies admit guests.** A signed-out visitor on the game page sees the real lobby list and can join an open *public* lobby without an account (hosting a lobby, private lobbies, and mature or paid games still require signing in). Those players arrive in your session like any other, but with `playerId: null` and no `displayName` or `avatarUrl` — the same shape as an unsigned player in a casual session — so a managed match cannot assume everyone can save progress, submit scores, or buy products. Show a sensible name such as "guest", keep the match fully playable for them, and offer `Portals.identity.requestLogin()` from a click for anything that needs an account.
 
@@ -260,8 +266,9 @@ async function startVoice() {
     renderVoiceRoster(session.participants);
     showMuteButton(session.muted);
   } catch (error) {
-    // No host, editor preview, in-room play (the room's own voice already
-    // runs), the player declined the microphone, or connecting failed.
+    // No host, in-room play (the room's own voice already runs), the second
+    // pane of the two-player preview, the player declined the microphone,
+    // or connecting failed.
     showVoiceOffControl(); // a small "voice off — turn on" that calls startVoice() again
   }
 }
@@ -333,12 +340,14 @@ Voice UI belongs in your game's HTML overlay — mute toggle, mic picker, roster
 
 | Context | `Portals.net` | `Portals.voice` |
 | --- | --- | --- |
-| Game page (`portals.to/g/...`) | Yes | Yes |
+| Game page (`portals.to/g/...`), including a shared draft link | Yes | Yes |
 | Inside a Portals room | Yes — the session is the room | No — the room's own voice chat already runs |
-| Editor preview | Yes | No |
+| Editor preview | Yes — the draft session | Yes — in player 1's pane of the two-player preview |
 | Bundle opened outside Portals | Only with a [dev token](#test-multiplayer-locally) | No |
 
 `join()` rejects wherever a transport is unavailable, which is why both joins need a catch that keeps the game playable.
+
+The editor preview and your game's shared draft link play in the same draft session, so you can play and talk with the people you sent the link to while you keep editing. Only you, your game's collaborators and people with the draft link can join it; it never mixes with players of your published game.
 
 ## Test multiplayer locally
 

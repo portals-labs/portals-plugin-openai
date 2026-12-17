@@ -8,14 +8,23 @@ The architecture below is distilled from
 [`achrefelouafi/LinearAbiltyCastingThreeJS`](https://github.com/achrefelouafi/LinearAbiltyCastingThreeJS),
 a Three.js skillshot sandbox with five elemental abilities (Frost Lance,
 Storm Lance, Cinder Fall, Nova Beam, Voltaic Snare), a League-of-Legends-style
-aim system and 938 live parameters.
+aim system and 938 live parameters, and from its successor
+[`achrefelouafi/LinearAbilityExtThreeJS`](https://github.com/achrefelouafi/LinearAbilityExtThreeJS)
+("Elemental Sandbox"): seven abilities across five targeting types — line
+(Earthen Spire), far/circle (Pyre Crown, Kraken Crown, Electrical Sphere), gate
+(Verdant Gate), ring (Tidewrought Ring) and scribe (Fire Portal) — plus three
+self-buffs, GPU particles with procedural silhouettes, and the same
+every-parameter-is-a-live-slider rule. Reach for the Ext repo when you need a
+targeting shape beyond line/zone (gate, ring, drawn glyph) or a GPU particle
+reference.
 
-> **It is a sandbox, not a dependency.** There is no npm package, its assets
-> are FBX/HDR files under `public/`, its editor is `lil-gui`, and its licence
-> reads "code is provided as-is for the purposes of this project". Do not
-> `npm install` it, do not vendor its source into a game bundle. Take the
-> patterns — they are the valuable part — and write them against the
-> constraints in [Sandbox rules](#sandbox-rules).
+> **They are sandboxes, not dependencies.** Neither is an npm package; both
+> ship FBX/HDR/texture assets under `public/` and use `lil-gui` as the editor.
+> The original's licence reads "code is provided as-is for the purposes of this
+> project"; the Ext repo's *code* is MIT but its binary assets keep their
+> original licences. Do not `npm install` either, do not vendor their source
+> into a game bundle. Take the patterns — they are the valuable part — and
+> write them against the constraints in [Sandbox rules](#sandbox-rules).
 
 ---
 

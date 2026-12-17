@@ -4,7 +4,8 @@ This is the MCP server's bundled instruction set, copied from `src/instructions.
 
 ## Contents
 
-- [Portals SDK — identity, saves, leaderboards](#portals-sdk--identity-saves-leaderboards)
+- [Threaded WebAssembly and Unreal web exports](#threaded-webassembly-and-unreal-web-exports)
+- [Portals SDK — identity, saves, leaderboards, analytics](#portals-sdk--identity-saves-leaderboards-analytics)
 - [Host-owned Portals controls](#host-owned-portals-controls)
 - [Multiplayer — Portals.net](#multiplayer--portalsnet)
 - [Voice — Portals.voice](#voice--portalsvoice)
@@ -24,7 +25,7 @@ Games pushed with push_web_game_source run on Portals with an injected SDK. Load
   <script src="./_portals/sdk.js"></script>
   <script src="./game.js"></script>
 
-TypeScript declarations are not part of the game's files — for a TS project download them: curl -o portals.d.ts https://portals.to/portals-sdk/portals.d.ts. The game runs in a sandbox; external network access is restricted — use the SDK below instead of your own backend.
+TypeScript declarations are not part of the game's files — for a TS project download them: curl -o portals.d.ts https://portals.to/portals-sdk/portals.d.ts. The game runs in a sandbox that blocks external network access by default — use the SDK below instead of your own backend. Portals support can approve an existing game's exact wss:// or https:// origins so it keeps its own transport; never design a new game around that.
 
 ## Threaded WebAssembly and Unreal web exports
 
@@ -82,19 +83,22 @@ For local testing, configure your development server to send the same isolation
 header. Deployment requires both the backend processing changes and the CDN
 viewer-response function; a source upload alone cannot enable an unconfigured CDN.
 
-## Portals SDK — identity, saves, leaderboards
+## Portals SDK — identity, saves, leaderboards, analytics
 
-- await Portals.ready() before touching player data; resolves to the current player, host context, and the player's party in this game (session.party).
+- await Portals.ready() before touching player data; resolves to the current player, host context, private leaderboard board, and the player's party in this game (session.party).
 - Portals.getPlayer() → Promise of the latest player. playerId is deliberately different across games; it may be null for unsigned users.
 - Portals.identity.requestLogin() → Promise of the signed-in player. Only call from a direct user action (button click). Never ask for passwords in-game.
 - Portals.identity.onChange(listener) → unsubscribe fn; fires on sign-in/out.
 - session.party (SDK 1.27.0) — the player's Portals party in this game: the same value for everyone in the party who plays the game, different in every game, and not the party's join link, so never build invite links from it or use it to follow a party across games. null for a signed-out player in no party, while the rest of the party plays another game, and outside Portals; a player on their own is a party of one, so a non-null value never means friends are present. It can be null at ready() and arrive a moment later, and it changes when the player switches parties: follow Portals.party.onChange(listener) (fires once per change, returns an unsubscribe) or read Portals.party.current(). Use it to keep a party together, e.g. published with each player over Portals.net to put a party on one team, or as a party-only channel (net.join({ channel: session.party })) outside managed matches; Portals.net already brings a party into the same session.
 - Portals.saveState(data) / Portals.loadState() — per-player persistence; requires sign-in. State must be JSON-serializable and no larger than 64 KB after JSON encoding. loadState resolves to the saved state or null.
-- Portals.submitScore(score, mode?, options?) — mode defaults to "default"; lowercase letters, numbers, hyphens, max 32 chars. Keeps the player's highest score unless options is { replace: true }, which stores the new score even when lower. A signed-out player can post too, but only with { name } (1–24 characters, collected by the game); the submission is rejected without it, and the option is ignored for a signed-in player.
+- Portals.submitScore(score, mode?, options?) — mode defaults to "default"; lowercase letters, numbers, hyphens, max 32 chars. Keeps the player's highest score unless options is { replace: true }, which stores the new score even when lower. A signed-out player (playerId null) may post only with { name } — 1 to 24 characters, collected by the game — and is rejected without it; the option is ignored for a signed-in player, whose profile name wins. That name is all the board shows for the row and reaches a public board exactly as typed, so constrain the input.
 - Portals.getLeaderboard({ mode, limit }?) → { entries } with rank, playerId, displayName, avatarUrl, score. limit 1–100, default 10. A signed-out player's row carries the name they gave and a null avatarUrl. Free games allow unsigned leaderboard reads and writes; paid games require verification first.
 - Private leaderboards: create one with the create_private_leaderboard tool (or the creator does it in My Games → Settings → Private leaderboards) and share the ?board=<name> play link it returns. Every submitScore/getLeaderboard in that session goes to that board instead of the public one, so a game needs no change. (await Portals.ready()).board names it (null on the public board) if you want to label it; both calls also take an explicit { board } (lowercase letters, numbers, hyphens, max 64). Only a board the creator created exists — never invent a board name, since any other key silently plays the public board.
+- Portals.track(name, props?) — records an analytics event for the game's Analytics dashboard. Fire-and-forget: returns nothing, is a no-op outside a Portals host, and throws on an invalid name or props. name starts with a letter and uses only letters, numbers, underscores, colons, or hyphens (max 64); the portals: prefix is reserved. props is optional: at most 20 keys (letter first, then letters, numbers, underscores; max 40), values are strings (max 256 chars), finite numbers, or booleans. A game can use at most 100 distinct event names, so put what varies in props ({ level: 3 }), not in the name. Sessions, active and new players, and play time are recorded automatically with no code. Editor-preview and draft-link events are stored as test events and never count toward the published game's numbers. Requires SDK 1.14: a game published earlier must be published again. Events are client-reported, like scores.
+- The Analytics dashboard is at My Games → the game → Analytics, e.g. https://portals.to/my-games/web/<gameId>?tab=analytics. It shows daily sessions and players, each event's count and unique players, a per-event breakdown by one property the creator picks there (counts events recorded after it is picked, up to 50 values per day), and the most recent individual events, with a switch for test events. Its ask box answers questions the charts don't cover from the last 90 days of individual events, usually for 1 of the creator's plan credits per answer. Days are UTC; individual events are kept 90 days; a game records at most 250,000 events per day.
 - Portals.loading.done() — tells the Portals game page that the game's first screen is drawn, so its loading screen gives way at once (otherwise it stays about 3 s after the game's page loads, 30 s at most). Call it after the first frame of the menu or game has rendered, e.g. in the first requestAnimationFrame after drawing it — never at script start or when Portals.ready() resolves, which is only the SDK handshake. Portals.loading.setProgress(fraction) optionally fills the loading bar (0–1; safe to call every frame: clamped, never moves backwards, NaN ignored, throttled by the SDK). Once a game reports progress, Portals waits for done() instead of the 3 s (30 s at most), so always call done() too. Both return nothing, never throw, are no-ops outside Portals, and calls made before the handshake are delivered once it completes. SDK 1.25.0; published games get it without republishing.
 - Portals.quit() — asks the host to close the game and restore player controls.
+- Also in the SDK, documented at https://portals.to/documentation/web-games/portals-sdk: Portals.reportResult (1.26.0, a round's places and scores for a party's Lobby; client-reported, so never award anything from it), Portals.playtest (1.23.0, performance while a consenting player is recorded in a draft playtest), Portals.maps (1.24.0, OpenStreetMap places and areas and Wikipedia landmarks, fetched by Portals because the game frame cannot), and Portals.screenshare (1.19, a creator's shared screen on a Three.js surface).
 
 All async SDK methods can reject (network, access restrictions) — handle rejections. Casual scores are client-reported: never use scores or peer messages to award currency, paid prizes, access, or any valuable entitlement. Never put API keys, tokens, or other secrets in game code or saved state.
 
@@ -114,7 +118,7 @@ Sessions run on US servers by default — one worldwide room per channel, so pla
 
 join({ region }) forces a session onto Portals' US or EU servers for every player, wherever they are — the only values are "us" and "eu", and a pin outranks the player's own location, the game's latency-sensitive setting, and a "global:" prefix. Pin only when the game needs one known location for everyone (a scheduled event, a persistent world, a region its players share); otherwise leave it off, because the default already keeps each player near their server and a pin makes distant players pay the latency. Pass the SAME value for every player of a room: the pin selects which room you join, so mixed pins are separate rooms — which is also how you would deliberately run a US room and an EU room of one channel. A pin never falls back, so join() rejects if the pinned region has no capacity; keep the solo fallback in the catch.
 
-Every game declares player support before it can publish — singleplayer, or multiplayer with a max player count (2–100) and a mode (competitive or coop) — via update_web_game_settings (multiplayer, maxPlayers, multiplayerMode). The declaration is how parties find games: a party of N sees "multiplayer games for N players" built from games declaring multiplayer with maxPlayers >= N, and a party larger than maxPlayers cannot pick the game. Portals reads the values live at the last publish. Separately, a game can hand its whole lobby flow to Portals with matchmaking profiles (configured on the game's settings page): in a managed match, Portals.matchmaking.current() is non-null and the game must call net.join() at page load with no channel or region and never fall back to local play — see the portals-multiplayer-and-voice skill.
+Every game declares player support before it can publish — singleplayer, or multiplayer with a max player count (2–100) and a mode (competitive or coop) — via update_web_game_settings (multiplayer, maxPlayers, multiplayerMode). Parties discover games through it: a party of N sees "multiplayer games for N players" built from games declaring multiplayer with maxPlayers >= N, and a party larger than maxPlayers cannot pick the game. Portals reads the values live at the last publish; a game published before the declaration existed reaches the party row as soon as it is declared, no republish. A game with matchmaking profiles (managed lobbies — game settings written through Portals' authenticated project-settings API, not settable from this tool or game code, and My Games has no form for them yet) is in a managed match when Portals.matchmaking.current() is non-null: call net.join() at page load with no channel or region and never fall back to local play.
 
   const net = Portals.net;
   const session = await net.join();        // { self, players, state } — a snapshot
@@ -142,6 +146,8 @@ Portals owns the microphone and permissions — never call getUserMedia or use W
 Availability: Portals.net works on the game page, inside Portals rooms (room session), and in editor preview; Portals.voice only on the game page (rooms run their own voice). Neither exists outside Portals — wrap both join() calls in try/catch and keep the game playable without them.
 
 ## Portals avatars — the 3D character SDK
+
+Call the character the Portals avatar, or default avatar for its base body/fallback. PortalsGuardians, GuardianAvatar, guardiansSdk and the existing SDK paths keep their existing spelling for game compatibility.
 
 Every pushed game also gets the Portals avatar SDK: the same avatars players wear across Portals — body types, skin/hair/eye colour, hair styles, the wearables system, retargeted locomotion and facial animation, and a first/third-person character controller with the Portals feel. It is a Three.js library, not a renderer: the game owns the scene, camera and render loop. Reach for it instead of hand-rolling a character whenever a 3D game wants a player avatar.
 
@@ -193,7 +199,7 @@ Assets: Portals avatar models, wearables and clips live on the Portals CDN, and 
 - avatar.getHairStyles() and getFacialHairStyles() are read off the loaded model and differ per body type — never hardcode style ids.
 - avatar.getConfig() returns a plain object that round-trips through Portals.saveState, so a player's look persists across sessions.
 - avatars.createSetupPanel(avatar) mounts a ready-made customisation panel (body type, colours, hair, wearables) with a toggle button; AvatarSetupController is the same model headless if you want your own UI. A body-type switch reloads the avatar — rebuild anything bound to it in onAvatarReplaced, and call newController.adoptFrom(oldController) or the camera snaps and WASD changes direction under the player.
-- avatar.wearables.registerCatalog(defs), await equip(idOrDef), await unequip(slotOrId), getEquipped(). Equipping fills the item's slots, hides the body meshes they cover, and re-binds skinned items to the skeleton; multi-slot items declare slots: ['top', 'bottom']. A wearable hosted outside Portals only reaches a published game through the item proxy, so equip it as a catalog item carrying its real inventory id (portalsItemId) — a bare URL to an unmanaged host is blocked by the browser and shows up as a wearable that silently never appears.
+- avatar.wearables.registerCatalog(defs), await equip(idOrDef), await unequip(slotOrId), getEquipped(). Equipping fills the item's slots, hides the body meshes they cover, and re-binds skinned items to the skeleton; multi-slot items declare slots: ['top', 'bottom']. A wearable hosted outside Portals only reaches a published game through the item proxy, so equip it as a catalog item carrying its real inventory id (portalsItemId) — a bare URL to an unmanaged host is blocked by the browser and shows up as a wearable that silently never appears. Back wearables marked animated (fish tanks, shoulder pets, rocket packs) play the first clip embedded in their GLB on loop from Portals avatar SDK 0.47.0, driven by avatars.update(dt): a player's own items need nothing, and a wearable the game ships sets animated: true on its definition. A game pinned below 0.47.0 shows them static.
 - Right-hand items get a carry pose and a use action inferred from the name (axe → melee, pistol → gun) unless handItemType says otherwise; handle the action with controller.onItemUse.
 - avatar.face.setEmotion('neutral' | 'smile' | 'serious' | 'frown'), setTalking(bool) (drive it from dialogue or voice), setAutoBlink(bool).
 
@@ -278,9 +284,9 @@ TypeScript declarations for editor autocomplete: curl -o guardians.d.ts https://
 
 The avatar SDK is released in versions. Only games built in the Portals editor or AI builder are frozen on the version they were first stamped with. A push (like a zip import or GitHub build) replaces the whole bundle and re-stamps the SDK at the current platform release, so an unpinned pushed game can change SDK version on any push. Pin the version in a portals.json at the project root and push — the pin wins on every path:
 
-  { "guardiansSdk": "0.20.0" }
+  { "guardiansSdk": "<version>" }
 
-portals.json is an ordinary project file that travels with every push, so the version a game was developed against locally is the version that runs on Portals. Never invent a version number: pinning an unreleased version fails the push with an error that names the current release. The current release is 0.20.0, built against three 0.178.0.
+portals.json is an ordinary project file that travels with every push, so the version a game was developed against locally is the version that runs on Portals. Never invent a version number: pinning an unreleased version fails the push with an error that names the current release. Read the current release from https://portals.to/portals-sdk/guardians/current.json — it returns { "version": …, "three": … }, the SDK version and the three version it is built against — and use those two values wherever <version> and <three> appear below.
 
 Every released version is downloadable, so a Portals avatar game CAN run on a local dev server:
 
@@ -294,18 +300,18 @@ Three pieces make the local setup, and all of it is push-safe (no cleanup needed
   <script type="importmap">
   {
     "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.178.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.178.0/examples/jsm/",
-      "@portals/avatars": "https://portals.to/portals-sdk/guardians/0.20.0/guardians-sdk.module.js"
+      "three": "https://cdn.jsdelivr.net/npm/three@<three>/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@<three>/examples/jsm/",
+      "@portals/avatars": "https://portals.to/portals-sdk/guardians/<version>/guardians-sdk.module.js"
     }
   }
   </script>
 
-  Match the three version to the SDK release's build (0.178.0 for 0.20.0) — a mismatched three breaks retargeting in ways that look like broken assets. A module game needs nothing else; a classic-script game (PortalsGuardians.ready()) additionally downloads the pair into the local _portals/ directory beside sdk.js (the loader resolves the module relative to its own URL), and _portals/ is dropped from every push:
+  Match the three version to the SDK release's build (the "three" value in current.json, or the version a pinned release was built against) — a mismatched three breaks retargeting in ways that look like broken assets. A module game needs nothing else; a classic-script game (PortalsGuardians.ready()) additionally downloads the pair into the local _portals/ directory beside sdk.js (the loader resolves the module relative to its own URL), and _portals/ is dropped from every push:
 
   mkdir -p _portals
-  curl -o _portals/guardians-sdk.js https://portals.to/portals-sdk/guardians/0.20.0/guardians-sdk.js
-  curl -o _portals/guardians-sdk.module.js https://portals.to/portals-sdk/guardians/0.20.0/guardians-sdk.module.js
+  curl -o _portals/guardians-sdk.js https://portals.to/portals-sdk/guardians/<version>/guardians-sdk.js
+  curl -o _portals/guardians-sdk.module.js https://portals.to/portals-sdk/guardians/<version>/guardians-sdk.module.js
 
 2. Direct CDN assets while local. The downloaded SDK is the sandbox build: it rewrites Portals avatar model/wearable/clip URLs onto same-origin /_portals/cdn/... paths that only exist on Portals. Switch that off when the page is not on Portals — the guard is what makes it push-safe:
 
