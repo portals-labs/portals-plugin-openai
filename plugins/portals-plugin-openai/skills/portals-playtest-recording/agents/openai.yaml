@@ -1,0 +1,4 @@
+interface:
+  display_name: "Portals Playtest Recording"
+  short_description: "Record playtests of a Portals game and find what caused the lag"
+  default_prompt: "Use $portals-playtest-recording to read my latest playtest recording and tell me what caused the lag."

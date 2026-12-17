@@ -21,6 +21,7 @@ For the full official documentation on one subsystem, use the dedicated skill in
 - `portals-game-economy` — selling in-game products for Coins: the product catalog, `Portals.economy` purchases, and the purchase sandbox.
 - `portals-wearables` — making Portals avatar wearables for the Portals Shop: the wearable standard, the rig, budgets, and checking, drafting and submitting them with `validate_wearable`, `create_wearable_draft`, `update_wearable_draft` and `submit_wearable_draft`.
 - `portals-emotes` — making emotes for the Portals Shop and playing them in games: the emote standard, limits, where the motion comes from, and checking, drafting and submitting them with `validate_emote`, `create_emote_draft`, `update_emote_draft` and `submit_emote_draft`.
+- `portals-playtest-recording` — recording a playtest in a game's draft room and reading it with `list_playtest_recordings` and `get_playtest_recording`: consent, who can read it, 30-day deletion, what caused each lag spike, and the engine's `game.diagnostics`.
 
 ## Choose the workflow
 
@@ -51,6 +52,7 @@ For the full official documentation on one subsystem, use the dedicated skill in
 - **Player support** (`multiplayer`, `maxPlayers`, `multiplayerMode`) is settable through `update_web_game_settings`. Portals uses the values live at the last publish, so tell the user a publish is needed for players to see a change (the exception is a game published before the declaration existed: declaring it puts it on the party row on save). **Matchmaking profiles** (managed lobbies) are not settable through the tool, and My Games does not expose a form for them yet — they are written through Portals' authenticated project-settings API. Say so plainly instead of pointing the user at a settings page that lacks the section.
 - **Remixing** (`remixable`) is settable through `update_web_game_settings` by the owner only. On, any signed-in player can start their own project from the game's published release (paid games: only players who bought it). New games start on; games created before remixing existed start off unless the Portals team published them. It applies immediately, needs no republish, and does not re-run the listing review. Portals ThreeJS Engine games can't be remixed yet.
 - **Latency-sensitive multiplayer** (region-based servers for fast-paced games instead of the default one worldwide US room) is not settable through `update_web_game_settings` — direct the user to the toggle on the game's settings page at portals.to/my-games. The `portals-multiplayer-and-voice` skill explains the routing.
+- Use `list_playtest_recordings` and `get_playtest_recording` when the user asks how a playtest went or what caused lag in one. Only the person who started a recording can read it, so these work only when the MCP is signed in as that person. The `portals-playtest-recording` skill covers recording one and reading the results.
 - Do not mutate source or settings when the user only asks to inspect or explain.
 
 ### Coin product workflow

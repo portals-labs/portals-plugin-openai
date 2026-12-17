@@ -31884,16 +31884,18 @@ function sdkUrl() {
   return `${API_BASE}/portals-sdk/sdk.js`;
 }
 var ArcadeApiError = class extends Error {
-  constructor(message, code, status, serverMessage) {
+  constructor(message, code, status, serverMessage, payload = {}) {
     super(message);
     this.code = code;
     this.status = status;
     this.serverMessage = serverMessage;
+    this.payload = payload;
     this.name = "ArcadeApiError";
   }
   code;
   status;
   serverMessage;
+  payload;
 };
 async function arcadeRequest(path, init) {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -31922,7 +31924,8 @@ async function arcadeRequest(path, init) {
 - ${details.join("\n- ")}` : detail,
       code,
       res.status,
-      typeof payload?.message === "string" ? payload.message : null
+      typeof payload?.message === "string" ? payload.message : null,
+      payload && typeof payload === "object" ? payload : {}
     );
   }
   return payload.data;
@@ -32606,9 +32609,9 @@ async function checkFfmpeg() {
 function roundLoopStart(seconds) {
   return Math.round(seconds * 1e3) / 1e3;
 }
-function clampLoopStart(start, duration3) {
+function clampLoopStart(start, duration4) {
   if (!Number.isFinite(start) || start <= 0) return 0;
-  const latest = Number.isFinite(duration3) && duration3 > TRAILER_LOOP_SECONDS ? Math.floor((duration3 - TRAILER_LOOP_SECONDS) * 1e3 + 1e-6) / 1e3 : 0;
+  const latest = Number.isFinite(duration4) && duration4 > TRAILER_LOOP_SECONDS ? Math.floor((duration4 - TRAILER_LOOP_SECONDS) * 1e3 + 1e-6) / 1e3 : 0;
   return Math.min(roundLoopStart(start), latest);
 }
 function loopWindowEnd(view) {
@@ -32852,6 +32855,695 @@ function renderServerLogs(events, maxChars = SERVER_LOG_OUTPUT_MAX_CHARS) {
   return { lines, omittedOlder: events.length - lines.length, errors, sources };
 }
 
+// src/playtest-client.ts
+var PLAYTEST_BATCH_PAGE = { min: 1, max: 50, default: 20 };
+var percentiles3 = external_exports.looseObject({ p50: external_exports.number(), p95: external_exports.number(), max: external_exports.number() });
+var markSchema = external_exports.looseObject({
+  name: external_exports.string(),
+  at: external_exports.number(),
+  detail: external_exports.string().optional()
+});
+var spanSchema = external_exports.looseObject({
+  name: external_exports.string(),
+  ms: external_exports.number(),
+  count: external_exports.number().optional(),
+  detail: external_exports.string().optional()
+});
+var spikeSchema = external_exports.looseObject({
+  at: external_exports.number(),
+  intervalMs: external_exports.number(),
+  cpuMs: external_exports.number().optional(),
+  updateMs: external_exports.number().optional(),
+  renderMs: external_exports.number().optional(),
+  gpuMs: external_exports.number().optional(),
+  /** The engine's and the game's work in that frame. */
+  spans: external_exports.array(spanSchema),
+  /** Events in the 2 s before it. */
+  marks: external_exports.array(markSchema)
+});
+var deviceSchema = external_exports.looseObject({
+  renderer: external_exports.enum(["webgpu", "webgl"]),
+  gpu: external_exports.looseObject({
+    vendor: external_exports.string().optional(),
+    architecture: external_exports.string().optional(),
+    device: external_exports.string().optional(),
+    description: external_exports.string().optional()
+  }).optional(),
+  browser: external_exports.string().optional(),
+  platform: external_exports.string().optional(),
+  cores: external_exports.number().optional(),
+  memoryGb: external_exports.number().optional(),
+  screen: external_exports.looseObject({ width: external_exports.number(), height: external_exports.number(), dpr: external_exports.number() }),
+  refreshHz: external_exports.number().optional()
+});
+var playtestBatchSchema = external_exports.looseObject({
+  v: external_exports.literal(1),
+  seq: external_exports.number().int(),
+  sentAt: external_exports.number(),
+  window: external_exports.looseObject({ from: external_exports.number(), to: external_exports.number() }),
+  device: deviceSchema.optional(),
+  frames: external_exports.looseObject({
+    count: external_exports.number(),
+    fps: external_exports.number(),
+    intervalMs: external_exports.looseObject({ p50: external_exports.number(), p95: external_exports.number(), p99: external_exports.number(), max: external_exports.number() }),
+    cpuMs: percentiles3.optional(),
+    gpuMs: percentiles3.optional(),
+    renderShare: external_exports.looseObject({ min: external_exports.number(), max: external_exports.number() }).optional(),
+    hiddenMs: external_exports.number().optional()
+  }),
+  spikes: external_exports.array(spikeSchema),
+  marks: external_exports.array(markSchema),
+  longTasks: external_exports.array(external_exports.looseObject({ at: external_exports.number(), ms: external_exports.number() })).optional(),
+  errors: external_exports.array(external_exports.looseObject({ at: external_exports.number(), message: external_exports.string() })).optional(),
+  network: external_exports.looseObject({ rttMs: percentiles3, samples: external_exports.number() }).optional(),
+  thresholds: external_exports.looseObject({ spikeMs: external_exports.number(), factor: external_exports.number() })
+});
+var recordingState = external_exports.enum(["recording", "stopped"]);
+var playtestRecordingListItemSchema = external_exports.looseObject({
+  id: external_exports.string(),
+  state: recordingState,
+  startedAt: external_exports.number(),
+  stoppedAt: external_exports.number().nullable(),
+  expiresAt: external_exports.number(),
+  participants: external_exports.number()
+});
+var participantSummarySchema = external_exports.looseObject({
+  batches: external_exports.number(),
+  frames: external_exports.number(),
+  fps: external_exports.number().nullable(),
+  intervalP95Ms: external_exports.number().nullable(),
+  intervalP99Ms: external_exports.number().nullable(),
+  spikes: external_exports.number(),
+  hiddenMs: external_exports.number(),
+  /** The participant's five worst spikes. */
+  worstSpikes: external_exports.array(spikeSchema),
+  firstAt: external_exports.number().nullable(),
+  lastAt: external_exports.number().nullable()
+});
+var participantSchema = external_exports.looseObject({
+  key: external_exports.string(),
+  kind: external_exports.enum(["user", "guest"]),
+  displayName: external_exports.string(),
+  consentedAt: external_exports.number(),
+  categories: external_exports.looseObject({ performance: external_exports.boolean(), notes: external_exports.boolean(), voice: external_exports.boolean() }),
+  device: deviceSchema.nullable(),
+  /** Portals' clock minus this participant's, in ms, from their grant exchange; null when unmeasured. */
+  clockOffsetMs: external_exports.number().nullable(),
+  summary: participantSummarySchema
+});
+var noteSchema = external_exports.looseObject({
+  participantKey: external_exports.string(),
+  displayName: external_exports.string(),
+  at: external_exports.number(),
+  text: external_exports.string()
+});
+var playtestRecordingDetailSchema = external_exports.looseObject({
+  recording: external_exports.looseObject({
+    id: external_exports.string(),
+    gameId: external_exports.string(),
+    state: recordingState,
+    startedAt: external_exports.number(),
+    stoppedAt: external_exports.number().nullable(),
+    expiresAt: external_exports.number(),
+    startedByName: external_exports.string()
+  }),
+  participants: external_exports.array(participantSchema),
+  notes: external_exports.array(noteSchema)
+});
+var playtestRecordingListSchema = external_exports.looseObject({
+  recordings: external_exports.array(playtestRecordingListItemSchema)
+});
+var playtestBatchPageSchema = external_exports.looseObject({
+  batches: external_exports.array(playtestBatchSchema),
+  nextAfterSeq: external_exports.number().int().nullable()
+});
+var PlaytestResponseError = class extends Error {
+  constructor(path, issues) {
+    super(`${path} answered in an unexpected shape: ${issues.join("; ")}`);
+    this.path = path;
+    this.issues = issues;
+    this.name = "PlaytestResponseError";
+  }
+  path;
+  issues;
+};
+var MAX_REPORTED_ISSUES = 5;
+function parseResponse(schema, data, path) {
+  const result = schema.safeParse(data);
+  if (result.success) return result.data;
+  const issues = result.error.issues.map((issue2) => {
+    const where = issue2.path.map(
+      (part, index) => typeof part === "number" ? `[${part}]` : `${index === 0 ? "" : "."}${String(part)}`
+    ).join("");
+    return `${where || "(response)"}: ${issue2.message}`;
+  });
+  const shown = issues.slice(0, MAX_REPORTED_ISSUES);
+  if (issues.length > shown.length) shown.push(`and ${issues.length - shown.length} more`);
+  throw new PlaytestResponseError(path.split("?")[0] ?? path, shown);
+}
+function query(params) {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) search.set(key, String(value));
+  return search.toString();
+}
+async function listPlaytestRecordings(gameId) {
+  const path = `/api/v2/arcade/playtest-recordings?${query({ gameId })}`;
+  const data = await arcadeRequest(path, { method: "GET" });
+  return parseResponse(playtestRecordingListSchema, data, path).recordings;
+}
+async function getPlaytestRecording(gameId, recordingId) {
+  const path = `/api/v2/arcade/playtest-recording?${query({ gameId, recordingId })}`;
+  const data = await arcadeRequest(path, { method: "GET" });
+  return parseResponse(playtestRecordingDetailSchema, data, path);
+}
+async function listPlaytestBatches(input) {
+  const path = `/api/v2/arcade/playtest-recording-batches?${query(input)}`;
+  const data = await arcadeRequest(path, { method: "GET" });
+  return parseResponse(playtestBatchPageSchema, data, path);
+}
+
+// src/playtest-report.ts
+var PLAYTEST_OUTPUT_BUDGET = 4e4;
+var RETENTION_DAYS = 30;
+var round1 = (value) => Math.round(value * 10) / 10;
+var pad2 = (value) => String(value).padStart(2, "0");
+var plural = (count, word, many = word.endsWith("ch") ? `${word}es` : `${word}s`) => `${count} ${count === 1 ? word : many}`;
+var ms = (value) => `${round1(value)} ms`;
+var iso = (epochMs) => new Date(epochMs).toISOString();
+function clip(text, max) {
+  return text.length > max ? `${text.slice(0, max - 1)}\u2026` : text;
+}
+function offset(epochMs, zero) {
+  const delta = epochMs - zero;
+  const tenths = Math.round(Math.abs(delta) / 100);
+  const seconds = Math.floor(tenths / 10);
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor(seconds % 3600 / 60);
+  const s = `${pad2(seconds % 60)}.${tenths % 10}`;
+  return `${delta < 0 ? "-" : "+"}${h > 0 ? `${h}:${pad2(m)}` : pad2(m)}:${s}`;
+}
+function duration3(lengthMs) {
+  const seconds = Math.max(0, Math.round(lengthMs / 1e3));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${pad2(seconds % 60)}s`;
+  return `${Math.floor(minutes / 60)}h ${pad2(minutes % 60)}m`;
+}
+function deviceText(device) {
+  const gpu = device.gpu?.description || device.gpu?.device || [device.gpu?.vendor, device.gpu?.architecture].filter(Boolean).join(" ");
+  const parts = [
+    gpu ? `${device.renderer} on ${gpu}` : device.renderer,
+    device.browser,
+    device.platform,
+    device.cores !== void 0 ? `${device.cores} cores` : void 0,
+    device.memoryGb !== void 0 ? `${device.memoryGb} GB` : void 0,
+    `${device.screen.width}\xD7${device.screen.height} @${device.screen.dpr}x`,
+    device.refreshHz !== void 0 ? `${device.refreshHz} Hz` : void 0
+  ];
+  return parts.filter(Boolean).join(", ");
+}
+function spanText(span) {
+  const count = span.count !== void 0 && span.count > 1 ? ` \xD7${span.count}` : "";
+  const detail = span.detail ? ` (${clip(span.detail, 48)})` : "";
+  return `${span.name}${count} ${ms(span.ms)}${detail}`;
+}
+function describeCause(spike) {
+  if (spike.spans.length === 0) return "no engine or game work was labelled in that frame";
+  const spans = [...spike.spans].sort((a, b) => b.ms - a.ms);
+  const top = spans.slice(0, 3).map(spanText).join(", ");
+  const rest = spans.length - 3;
+  return rest > 0 ? `${top}, and ${rest} smaller` : top;
+}
+function precededBy(spike) {
+  const latest = [...spike.marks].sort((a, b) => b.at - a.at)[0];
+  if (!latest) return "";
+  const detail = latest.detail ? ` ${clip(latest.detail, 48)}` : "";
+  return `, ${round1((spike.at - latest.at) / 1e3)} s after ${latest.name}${detail}`;
+}
+var bySeverity = (a, b) => b.intervalMs - a.intervalMs || a.at - b.at;
+var sameName = (name) => name.trim().toLowerCase();
+function rosterOf(participants) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const participant of participants) {
+    const name = sameName(participant.displayName);
+    groups.set(name, [...groups.get(name) ?? [], participant]);
+  }
+  const labels = /* @__PURE__ */ new Map();
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      labels.set(group[0].key, group[0].displayName);
+      continue;
+    }
+    [...group].sort((a, b) => a.consentedAt - b.consentedAt).forEach((participant, index) => labels.set(participant.key, `${participant.displayName} #${index + 1}`));
+  }
+  const people = participants.map((participant) => ({
+    participant,
+    label: labels.get(participant.key) ?? participant.displayName,
+    align: (at) => at + (participant.clockOffsetMs ?? 0)
+  }));
+  return { people, byKey: new Map(people.map((person) => [person.participant.key, person])) };
+}
+function namesText(people) {
+  return people.length <= 5 ? people.map((person) => person.label).join(", ") : plural(people.length, "participant");
+}
+function recordingTiming(roster) {
+  const unmeasured = roster.people.filter((person) => person.participant.clockOffsetMs === null);
+  if (roster.people.length > 0 && unmeasured.length === roster.people.length) {
+    return "No participant's clock offset was measured, so t and at_ms are each participant's own device clock and can disagree between participants.";
+  }
+  const base = "t (from the recording's start) and at_ms are on Portals' clock: each participant's times are moved by their clock_offset_ms (Portals' clock minus theirs). Verbatim batches keep the device's clock.";
+  return unmeasured.length === 0 ? base : `${base} ${namesText(unmeasured)} had no measured offset, so their times are their own device clock.`;
+}
+function participantTiming(person) {
+  const offsetMs = person.participant.clockOffsetMs;
+  return offsetMs === null ? "No clock offset was measured for this participant, so t and at_ms are their device's own clock." : `t and at_ms are on Portals' clock: this participant's times plus clock_offset_ms (${offsetMs} ms). The batches themselves keep the device's clock.`;
+}
+function describeSpike(spike, zero, person, named) {
+  const at = person.align(spike.at);
+  return {
+    ...named ? { participant: person.label, participant_key: person.participant.key } : {},
+    t: offset(at, zero),
+    at_ms: at,
+    interval_ms: spike.intervalMs,
+    ...spike.cpuMs !== void 0 ? { cpu_ms: spike.cpuMs } : {},
+    ...spike.updateMs !== void 0 ? { update_ms: spike.updateMs } : {},
+    ...spike.renderMs !== void 0 ? { render_ms: spike.renderMs } : {},
+    ...spike.gpuMs !== void 0 ? { gpu_ms: spike.gpuMs } : {},
+    cause: describeCause(spike),
+    spans: [...spike.spans].sort((a, b) => b.ms - a.ms),
+    marks: [...spike.marks].sort((a, b) => a.at - b.at).map((mark) => ({
+      name: mark.name,
+      t: offset(person.align(mark.at), zero),
+      before_ms: round1(spike.at - mark.at),
+      ...mark.detail !== void 0 ? { detail: mark.detail } : {}
+    }))
+  };
+}
+function spikeLine(spike, zero, person) {
+  return `${ms(spike.intervalMs)} at ${offset(person.align(spike.at), zero)}: ${describeCause(spike)}${precededBy(spike)}`;
+}
+function participantHeadline(person) {
+  const { participant } = person;
+  const who = `${person.label} (${participant.kind === "user" ? "signed in" : "guest"})`;
+  const s = participant.summary;
+  let performance;
+  if (!participant.categories.performance) {
+    performance = "did not share performance";
+  } else if (s.batches === 0) {
+    performance = "no performance batches yet";
+  } else if (s.fps === null) {
+    performance = `${plural(s.batches, "batch")} without frame data`;
+  } else {
+    const p95 = s.intervalP95Ms === null ? "n/a" : ms(s.intervalP95Ms);
+    const p99 = s.intervalP99Ms === null ? "n/a" : ms(s.intervalP99Ms);
+    const span = s.firstAt !== null && s.lastAt !== null ? ` over ${duration3(s.lastAt - s.firstAt)}` : "";
+    const hidden = s.hiddenMs > 0 ? `, page hidden ${duration3(s.hiddenMs)}` : "";
+    performance = `${round1(s.fps)} fps, frame interval p95 ${p95} and p99 ${p99}, ${plural(s.spikes, "spike")}${span}${hidden}`;
+  }
+  return `${who}: ${performance}${participant.device ? `; ${deviceText(participant.device)}` : ""}`;
+}
+function describeParticipant(person, zero) {
+  const { participant } = person;
+  const s = participant.summary;
+  const worst = [...s.worstSpikes].sort(bySeverity)[0];
+  return {
+    key: participant.key,
+    label: person.label,
+    display_name: participant.displayName,
+    kind: participant.kind,
+    headline: participantHeadline(person),
+    consented_at: iso(participant.consentedAt),
+    categories: participant.categories,
+    clock_offset_ms: participant.clockOffsetMs,
+    device: participant.device,
+    performance: {
+      batches: s.batches,
+      frames: s.frames,
+      fps: s.fps,
+      interval_p95_ms: s.intervalP95Ms,
+      interval_p99_ms: s.intervalP99Ms,
+      spikes: s.spikes,
+      hidden_ms: s.hiddenMs,
+      first_t: s.firstAt === null ? null : offset(person.align(s.firstAt), zero),
+      last_t: s.lastAt === null ? null : offset(person.align(s.lastAt), zero)
+    },
+    worst_spike: worst ? spikeLine(worst, zero, person) : null
+  };
+}
+function describeRecording(recording, now) {
+  const end = recording.stoppedAt ?? now;
+  return {
+    recording_id: recording.id,
+    game_id: recording.gameId,
+    state: recording.state,
+    started_by: recording.startedByName,
+    started_at: iso(recording.startedAt),
+    started_at_ms: recording.startedAt,
+    stopped_at: recording.stoppedAt === null ? null : iso(recording.stoppedAt),
+    duration: recording.state === "recording" ? `${duration3(end - recording.startedAt)} so far` : duration3(end - recording.startedAt),
+    deletes_at: iso(recording.expiresAt)
+  };
+}
+function timeline(notes, roster, zero) {
+  return notes.map((note) => {
+    const person = roster.byKey.get(note.participantKey);
+    const at = person ? person.align(note.at) : note.at;
+    return {
+      t: offset(at, zero),
+      at_ms: at,
+      participant: person?.label ?? note.displayName,
+      participant_key: note.participantKey,
+      text: note.text
+    };
+  }).sort((a, b) => a.at_ms - b.at_ms);
+}
+var sizeOf = (value) => JSON.stringify(value).length;
+function takeWithin(items, room) {
+  const kept = [];
+  let used = 0;
+  for (const item of items) {
+    const size = sizeOf(item) + (kept.length > 0 ? 1 : 0);
+    if (used + size > room) break;
+    kept.push(item);
+    used += size;
+  }
+  return { kept, used };
+}
+function takeNotes(notes, room, forward = false) {
+  let count = takeWithin(notes, room).kept.length;
+  if (count < notes.length) {
+    while (count > 0 && notes[count].at_ms === notes[count - 1].at_ms) count--;
+    if (count === 0 && forward && notes.length > 0) {
+      const at = notes[0].at_ms;
+      while (count < notes.length && notes[count].at_ms === at) count++;
+    }
+  }
+  const kept = notes.slice(0, count);
+  return { kept, used: sizeOf(kept), lastAt: count > 0 ? notes[count - 1].at_ms : null };
+}
+function fitToBudget(action, build) {
+  let room = PLAYTEST_OUTPUT_BUDGET;
+  let fitted = build(room);
+  for (let pass = 0; pass < 4; pass++) {
+    const { report, used } = fitted;
+    const size = sizeOf({ ok: true, action, summary: report.summary, data: report.data, next_steps: report.nextSteps });
+    if (size <= PLAYTEST_OUTPUT_BUDGET || room <= 0) break;
+    const fixed = size - used;
+    room = Math.max(0, Math.min(room - 256, PLAYTEST_OUTPUT_BUDGET - fixed - 256));
+    fitted = build(room);
+  }
+  return fitted.report;
+}
+function reportRecordingList(gameId, items, now) {
+  const live = items.filter((item) => item.expiresAt > now);
+  const expiredHidden = items.length - live.length;
+  const rows = live.map((item) => ({
+    recording_id: item.id,
+    state: item.state,
+    started_at: iso(item.startedAt),
+    stopped_at: item.stoppedAt === null ? null : iso(item.stoppedAt),
+    duration: item.state === "recording" ? `${duration3(now - item.startedAt)} so far` : duration3((item.stoppedAt ?? now) - item.startedAt),
+    participants: item.participants,
+    deletes_at: iso(item.expiresAt)
+  }));
+  return fitToBudget("list_playtest_recordings", (room) => {
+    const { kept, used } = takeWithin(rows, room);
+    const left = rows.slice(kept.length).map((row) => row.recording_id);
+    const listed = takeWithin(left, room - used);
+    const leftIds = listed.kept;
+    const newest = live[0];
+    const summary = live.length === 0 ? `No playtest recordings that you started on web game ${gameId}.` : `Found ${plural(live.length, "playtest recording")} that you started on web game ${gameId}. The newest, ${newest.id}, ${newest.state === "recording" ? "is still recording" : `stopped ${iso(newest.stoppedAt ?? now)}`} with ${plural(newest.participants, "participant")}.`;
+    const nextSteps = live.length === 0 ? [
+      "To record a playtest, open the game's draft room (the editor preview, or the draft link from push_web_game_source or get_web_game_share_link) signed in as the game's owner or a collaborator admin, and switch Record on in the Portals controls.",
+      "Only the person who started a recording can read it: make sure this MCP is signed in as that account.",
+      `Portals deletes recordings ${RETENTION_DAYS} days after they stop.`
+    ] : [
+      `Call get_playtest_recording with gameId ${gameId} and a recording_id for its participants, worst spikes and notes.`,
+      ...left.length > 0 ? [`${plural(left.length, "older recording")} did not fit in this answer; read one by its id from omitted.recording_ids.`] : []
+    ];
+    return {
+      report: {
+        summary,
+        data: {
+          game_id: gameId,
+          count: live.length,
+          expired_hidden: expiredHidden,
+          recordings: kept,
+          ...left.length > 0 ? { omitted: { count: left.length, recording_ids: leftIds, ...leftIds.length < left.length ? { ids_not_shown: left.length - leftIds.length } : {} } } : {}
+        },
+        nextSteps
+      },
+      used: used + listed.used
+    };
+  });
+}
+function reportRecordingOverview(detail, now) {
+  const { recording } = detail;
+  const zero = recording.startedAt;
+  const roster = rosterOf(detail.participants);
+  const header = describeRecording(recording, now);
+  const timing = recordingTiming(roster);
+  const participants = roster.people.map((person) => describeParticipant(person, zero));
+  const ranked = roster.people.flatMap((person) => person.participant.summary.worstSpikes.map((spike) => ({ person, spike }))).sort((a, b) => bySeverity(a.spike, b.spike));
+  const spikes = ranked.map(({ person, spike }) => describeSpike(spike, zero, person, true));
+  const notes = timeline(detail.notes, roster, zero);
+  const totalSpikes = detail.participants.reduce((sum, p) => sum + p.summary.spikes, 0);
+  const slowest = roster.people.filter(({ participant }) => participant.summary.fps !== null && participant.summary.batches > 0).sort((a, b) => a.participant.summary.fps - b.participant.summary.fps)[0];
+  const worst = ranked[0];
+  const summary = [
+    `Playtest recording ${recording.id} on web game ${recording.gameId}: ${recording.state === "recording" ? `still recording, ${header.duration}` : `stopped after ${header.duration}`}, started by ${recording.startedByName}.`,
+    `${plural(detail.participants.length, "participant")}, ${plural(totalSpikes, "spike")}, ${plural(notes.length, "note")}.`,
+    ...slowest ? [`Lowest frame rate: ${slowest.label} at ${round1(slowest.participant.summary.fps)} fps${slowest.participant.summary.intervalP99Ms === null ? "" : ` (frame interval p99 ${ms(slowest.participant.summary.intervalP99Ms)})`}.`] : [],
+    ...worst ? [`Worst spike: ${worst.person.label}, ${spikeLine(worst.spike, zero, worst.person)}.`] : [],
+    recording.state === "recording" ? `Portals deletes it ${RETENTION_DAYS} days after it stops.` : `Portals deletes it on ${header.deletes_at}.`
+  ].join(" ");
+  const names = participants.map((p) => ({ key: p.key, label: p.label }));
+  return fitToBudget("get_playtest_recording", (room) => {
+    const shownParticipants = takeWithin(participants, room - sizeOf(names));
+    const missingParticipants = names.slice(shownParticipants.kept.length);
+    const missingSize = missingParticipants.length > 0 ? sizeOf(missingParticipants) : 0;
+    let left = room - shownParticipants.used - missingSize;
+    const shownSpikes = takeWithin(spikes, left);
+    left -= shownSpikes.used;
+    const shownNotes = takeNotes(notes, left);
+    const omitted = {};
+    const nextSteps = [];
+    if (missingParticipants.length > 0) {
+      omitted.participants = { count: missingParticipants.length, participants: missingParticipants };
+      nextSteps.push(`${plural(missingParticipants.length, "participant")} did not fit; read each with participant set to its key from omitted.participants.`);
+    }
+    if (shownSpikes.kept.length < spikes.length) {
+      omitted.worst_spikes = { count: spikes.length - shownSpikes.kept.length };
+      nextSteps.push("Less severe spikes did not fit; each participant's own worst spikes come with participant set to its key.");
+    }
+    if (shownNotes.kept.length < notes.length) {
+      const notesAfter = shownNotes.lastAt ?? notes[0].at_ms - 1;
+      omitted.notes = { count: notes.length - shownNotes.kept.length, notes_after: notesAfter };
+      nextSteps.push(`${plural(notes.length - shownNotes.kept.length, "later note")} did not fit; call again with notesAfter ${notesAfter} for the rest of the timeline.`);
+    }
+    const example = detail.participants.find((p) => p.summary.batches > 0) ?? detail.participants[0];
+    if (example) {
+      nextSteps.push(`For a participant's batches (about one per 10 s of play), call again with participant set to its key, e.g. "${example.key}", then afterSeq from next_after_seq.`);
+    }
+    if (recording.state === "recording") {
+      nextSteps.push("This recording is still running: batches and notes keep arriving, so read it again for the latest.");
+    }
+    return {
+      report: {
+        summary,
+        data: {
+          recording: header,
+          timing,
+          participants: shownParticipants.kept,
+          worst_spikes: shownSpikes.kept,
+          notes: shownNotes.kept,
+          ...Object.keys(omitted).length > 0 ? { omitted } : {}
+        },
+        nextSteps
+      },
+      used: shownParticipants.used + missingSize + shownSpikes.used + shownNotes.used
+    };
+  });
+}
+function reportNotesAfter(detail, notesAfter, now) {
+  const zero = detail.recording.startedAt;
+  const roster = rosterOf(detail.participants);
+  const all = timeline(detail.notes, roster, zero);
+  const remaining = all.filter((note) => note.at_ms > notesAfter);
+  const skipped = all.length - remaining.length;
+  return fitToBudget("get_playtest_recording", (room) => {
+    const shown = takeNotes(remaining, room, true);
+    const more = remaining.length - shown.kept.length;
+    const first = shown.kept[0];
+    return {
+      report: {
+        summary: first ? `Notes ${skipped + 1}\u2013${skipped + shown.kept.length} of ${all.length} in recording ${detail.recording.id}, from ${first.t}.` : `No notes after ${offset(notesAfter, zero)} in recording ${detail.recording.id}; it has ${plural(all.length, "note")} in all.`,
+        data: {
+          recording: describeRecording(detail.recording, now),
+          timing: recordingTiming(roster),
+          notes: shown.kept,
+          ...more > 0 ? { omitted: { notes: { count: more, notes_after: shown.lastAt } } } : {}
+        },
+        nextSteps: more > 0 ? [`${plural(more, "later note")} did not fit; call again with notesAfter ${shown.lastAt}.`] : []
+      },
+      used: shown.used
+    };
+  });
+}
+function findParticipant(detail, needle) {
+  const roster = rosterOf(detail.participants);
+  const exact = roster.byKey.get(needle);
+  if (exact) return { participant: exact.participant };
+  const name = sameName(needle);
+  const labelled = roster.people.find((person) => sameName(person.label) === name);
+  if (labelled) return { participant: labelled.participant };
+  const named = roster.people.filter((person) => sameName(person.participant.displayName) === name);
+  if (named.length === 1) return { participant: named[0].participant };
+  const choices = (named.length > 0 ? named : roster.people).map((person) => ({
+    key: person.participant.key,
+    label: person.label
+  }));
+  return { participant: null, ambiguous: named.length > 1, choices };
+}
+function reportParticipantBatches(detail, participant, page, request, now) {
+  const zero = detail.recording.startedAt;
+  const person = rosterOf(detail.participants).byKey.get(participant.key);
+  const header = describeRecording(detail.recording, now);
+  const row = describeParticipant(person, zero);
+  const worst = request.afterSeq < 0 ? [...participant.summary.worstSpikes].sort(bySeverity).map((spike) => describeSpike(spike, zero, person, false)) : [];
+  const window = (batch) => ({
+    from: offset(person.align(batch.window.from), zero),
+    to: offset(person.align(batch.window.to), zero)
+  });
+  const batches = page.batches.map((batch) => ({ t: `${window(batch).from} to ${window(batch).to}`, ...batch }));
+  return fitToBudget("get_playtest_recording", (room) => {
+    let shownWorst = takeWithin(worst, Math.floor(room / 2));
+    let shownBatches = takeWithin(batches, room - shownWorst.used);
+    if (shownBatches.kept.length === 0 && batches.length > 0) {
+      shownWorst = { kept: [], used: 0 };
+      shownBatches = takeWithin(batches, room);
+      if (shownBatches.kept.length === 0) shownBatches = { kept: [batches[0]], used: sizeOf(batches[0]) };
+    }
+    const kept = shownBatches.kept;
+    const cut = kept.length < batches.length;
+    const first = kept[0];
+    const last = kept[kept.length - 1];
+    const nextAfterSeq = cut && last ? last.seq : page.nextAfterSeq;
+    const summary = first && last ? `${person.label}'s batches seq ${first.seq === last.seq ? first.seq : `${first.seq}\u2013${last.seq}`} (${plural(kept.length, "batch")}, ${window(first).from} to ${window(last).to}) of ${plural(participant.summary.batches, "batch")} in recording ${detail.recording.id}. ${row.headline}.${nextAfterSeq === null ? " That is the last page." : ` Next page: afterSeq ${nextAfterSeq}.`}` : `No batches from ${person.label} after seq ${request.afterSeq} in recording ${detail.recording.id}. ${row.headline}.`;
+    const omitted = {};
+    if (shownWorst.kept.length < worst.length) omitted.worst_spikes = { count: worst.length - shownWorst.kept.length };
+    if (cut) omitted.batches = { count: batches.length - kept.length, continue_after_seq: nextAfterSeq };
+    const nextSteps = nextAfterSeq === null ? detail.recording.state === "recording" ? [`The recording is still running and later batches can arrive: call again with afterSeq ${last?.seq ?? request.afterSeq} for them.`] : [] : [`Call again with afterSeq ${nextAfterSeq} for the next page${cut ? " (this page was cut to fit the output size; the rest follows from there)" : ""}.`];
+    return {
+      report: {
+        summary,
+        data: {
+          recording: header,
+          timing: participantTiming(person),
+          participant: row,
+          ...worst.length > 0 ? { worst_spikes: shownWorst.kept } : {},
+          batches: kept,
+          next_after_seq: nextAfterSeq,
+          ...Object.keys(omitted).length > 0 ? { omitted } : {}
+        },
+        nextSteps
+      },
+      used: shownWorst.used + shownBatches.used
+    };
+  });
+}
+function describeExpired(gameId, recording) {
+  return {
+    code: "PLAYTEST_RECORDING_EXPIRED",
+    message: `Recording ${recording.id} reached its deletion date ${iso(recording.expiresAt)}: Portals deletes recordings ${RETENTION_DAYS} days after they stop, and this one is being removed, so it is not read.`,
+    summary: "Recording expired and deleted.",
+    nextSteps: [`Call list_playtest_recordings with gameId ${gameId} for the recordings still kept.`],
+    details: { game_id: gameId, recording_id: recording.id, deletes_at: iso(recording.expiresAt) }
+  };
+}
+function describePlaytestFailure(error51, context) {
+  const target = context.recordingId ? { game_id: context.gameId, recording_id: context.recordingId } : { game_id: context.gameId };
+  if (error51 instanceof PlaytestResponseError) {
+    return {
+      code: "UNEXPECTED_RESPONSE",
+      message: error51.message,
+      summary: "Portals answered in a shape this version of the tools does not read; nothing from it was used.",
+      nextSteps: ["Update the Portals plugin. If it is current, report the message: the playtest API and the tools disagree."],
+      details: { ...target, issues: error51.issues }
+    };
+  }
+  if (!(error51 instanceof ArcadeApiError)) {
+    return {
+      code: "PLAYTEST_READ_FAILED",
+      message: error51 instanceof Error ? error51.message : String(error51),
+      summary: "Could not read from Portals.",
+      nextSteps: ["Check the network connection and retry."],
+      details: target
+    };
+  }
+  const backend = { ...target, backend_code: error51.code, http_status: error51.status };
+  switch (error51.code) {
+    case "PLAYTEST_RECORDING_NOT_FOUND":
+      return {
+        code: "PLAYTEST_RECORDING_NOT_FOUND",
+        message: `No recording ${context.recordingId ?? ""} that you started on web game ${context.gameId}. Either it does not exist, someone else started it (only the person who started a recording can read it), or it was deleted (Portals deletes recordings ${RETENTION_DAYS} days after they stop, and a deleted recording is gone).`,
+        summary: "Recording not found, not yours, or deleted.",
+        nextSteps: [
+          `Call list_playtest_recordings with gameId ${context.gameId} to see the recordings this account started.`,
+          "If someone else started it, only they can read it, signed in with their own access key."
+        ],
+        details: backend
+      };
+    case "INVALID_TOKEN":
+    case "SIGN_IN_REQUIRED":
+      return {
+        code: "ACCESS_KEY_REFUSED",
+        message: `Portals refused this server's access key (${error51.code}): it was revoked, replaced, or belongs to no signed-in account.`,
+        summary: "Not signed in to Portals.",
+        nextSteps: [
+          "Restart or reconnect the portals-web-games MCP server, then call authenticate to sign in again as the person who started the recording."
+        ],
+        details: backend
+      };
+    case "NOT_FOUND":
+    case "FORBIDDEN":
+    case "PROJECT_DELETING":
+      return {
+        code: "GAME_NOT_FOUND",
+        message: `No web game ${context.gameId} that this account owns or administers (${error51.code}).`,
+        summary: "Game not found or not yours.",
+        nextSteps: ["Call list_web_games to find the gameId."],
+        details: backend
+      };
+    case "RATE_LIMITED": {
+      const retryAfter = typeof error51.payload.retryAfter === "number" ? error51.payload.retryAfter : null;
+      return {
+        code: "RATE_LIMITED",
+        message: error51.message,
+        summary: "Portals asked to slow down.",
+        nextSteps: [retryAfter === null ? "Wait a moment, then retry." : `Wait ${retryAfter} s, then retry.`],
+        details: { ...backend, retry_after_s: retryAfter }
+      };
+    }
+    case "INVALID_PAYLOAD":
+      return {
+        code: "INVALID_REQUEST",
+        message: error51.message,
+        summary: "Portals rejected the request.",
+        nextSteps: ["Check the gameId, recordingId, participant, afterSeq and limit, then retry."],
+        details: backend
+      };
+    default:
+      return {
+        code: "PLAYTEST_READ_FAILED",
+        message: error51.message,
+        summary: "Portals could not read the recording.",
+        nextSteps: ["Retry. If it keeps failing, report the code and message."],
+        details: backend
+      };
+  }
+}
+
 // src/web-game-bundle.ts
 var import_promises4 = require("node:fs/promises");
 var import_node_path4 = require("node:path");
@@ -33025,7 +33717,7 @@ function dosTimestamp(modifiedMs) {
 async function createZipArchive(files) {
   const localParts = [];
   const centralParts = [];
-  let offset = 0;
+  let offset2 = 0;
   for (const file2 of files) {
     const contents = await (0, import_promises4.readFile)(file2.absolutePath);
     const deflated = (0, import_node_zlib.deflateRawSync)(contents, { level: 9 });
@@ -33064,9 +33756,9 @@ async function createZipArchive(files) {
     centralHeader.writeUInt16LE(0, 34);
     centralHeader.writeUInt16LE(0, 36);
     centralHeader.writeUInt32LE(0, 38);
-    centralHeader.writeUInt32LE(offset, 42);
+    centralHeader.writeUInt32LE(offset2, 42);
     centralParts.push(centralHeader, name);
-    offset += localHeader.length + name.length + payload.length;
+    offset2 += localHeader.length + name.length + payload.length;
   }
   const central = Buffer.concat(centralParts);
   const end = Buffer.alloc(22);
@@ -33076,7 +33768,7 @@ async function createZipArchive(files) {
   end.writeUInt16LE(files.length, 8);
   end.writeUInt16LE(files.length, 10);
   end.writeUInt32LE(central.length, 12);
-  end.writeUInt32LE(offset, 16);
+  end.writeUInt32LE(offset2, 16);
   end.writeUInt16LE(0, 20);
   return Buffer.concat([...localParts, central, end]);
 }
@@ -33283,9 +33975,9 @@ async function generateMusic(options) {
   return toGeneratedAudio(payload, "music track");
 }
 async function listSounds(type) {
-  const query = type ? `?type=${encodeURIComponent(type)}` : "";
+  const query2 = type ? `?type=${encodeURIComponent(type)}` : "";
   const payload = await aiLabRequest(
-    `/api/v2/ai/elevenlabs/list-sounds${query}`,
+    `/api/v2/ai/elevenlabs/list-sounds${query2}`,
     { method: "POST" }
   );
   return (payload.sounds ?? []).map((raw) => ({
@@ -33307,8 +33999,8 @@ async function listVoices(options) {
   if (options.age) params.set("age", options.age);
   if (options.accent) params.set("accent", options.accent);
   if (options.useCase) params.set("use_case", options.useCase);
-  const query = params.toString();
-  const payload = await aiLabRequest(`/api/v2/ai/elevenlabs/list-voices${query ? `?${query}` : ""}`, { method: "GET" });
+  const query2 = params.toString();
+  const payload = await aiLabRequest(`/api/v2/ai/elevenlabs/list-voices${query2 ? `?${query2}` : ""}`, { method: "GET" });
   return {
     voices: payload.voices ?? [],
     page: payload.page ?? options.page ?? 0,
@@ -33553,7 +34245,7 @@ var POLL_INTERVAL_MS = 5e3;
 var MODEL_POLL_INTERVAL_MS = 15e3;
 async function waitForAsset(attempt, options) {
   const now = options.now ?? (() => Date.now());
-  const sleep = options.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
+  const sleep = options.sleep ?? ((ms2) => new Promise((done) => setTimeout(done, ms2)));
   const intervalMs = options.intervalMs ?? POLL_INTERVAL_MS;
   const deadline = now() + options.timeoutMs;
   for (; ; ) {
@@ -34567,6 +35259,143 @@ function registerTools(server2) {
           ],
           { game_id: rawGameId, name: rawName }
         );
+      }
+    }
+  );
+  function playtestError(action, failure) {
+    return errorResult(action, failure.code, failure.message, failure.summary, failure.nextSteps, failure.details);
+  }
+  function playtestNotSignedIn(action) {
+    return errorResult(
+      action,
+      "NOT_AUTHENTICATED",
+      "This MCP server is not signed in to Portals.",
+      "Not signed in; nothing was read.",
+      ["Call authenticate, signed in as the person who started the recording: only they can read it."]
+    );
+  }
+  server2.registerTool(
+    "list_playtest_recordings",
+    {
+      annotations: {
+        readOnlyHint: true,
+        openWorldHint: false,
+        destructiveHint: false
+      },
+      description: "List the playtest recordings of a web game that this account started, newest first: each one's id, whether it is still recording, when it started and stopped, how many participants agreed to be recorded, and when Portals deletes it (30 days after it stops). A playtest is recorded in the game's draft room (the editor preview or the draft link) by the creator side \u2014 the owner or a collaborator admin \u2014 switching Record on in the Portals controls. Only the person who started a recording can read it, so recordings someone else started are not listed. Read one with get_playtest_recording.",
+      inputSchema: {
+        gameId: external_exports.string().describe("Web game whose recordings to list (from list_web_games).")
+      }
+    },
+    async ({ gameId: rawGameId }) => {
+      const action = "list_playtest_recordings";
+      const gameId = rawGameId?.trim();
+      if (!gameId) {
+        return errorResult(action, "GAME_ID_REQUIRED", "gameId is required.", "No recordings were read.", [
+          "Call list_web_games to find the gameId."
+        ]);
+      }
+      if (!isAuthenticated()) return playtestNotSignedIn(action);
+      try {
+        const report = reportRecordingList(gameId, await listPlaytestRecordings(gameId), Date.now());
+        return successResult(action, report.summary, report.data, report.nextSteps);
+      } catch (error51) {
+        return playtestError(action, describePlaytestFailure(error51, { gameId }));
+      }
+    }
+  );
+  server2.registerTool(
+    "get_playtest_recording",
+    {
+      annotations: {
+        readOnlyHint: true,
+        openWorldHint: false,
+        destructiveHint: false
+      },
+      description: `Read a playtest recording this account started, to analyse a playtest of a web game's draft \u2014 for example, what caused the lag. Without participant it returns the overview: the recording; each participant's device and performance (fps, frame-interval p95 and p99, spike count, time the page was hidden); the worst lag spikes across participants, each with the engine and game work in that frame (spans, largest first, and a one-line cause) and the events in the 2 s before it (marks); and the participants' notes in time order. A participant is one client (one browser tab), so a player in two tabs is two participants; a repeated name is numbered ("Ana #2"). With participant (a key or label from the overview) it returns that participant's performance batches verbatim, about one per 10 s of play, in seq order: page with afterSeq (exclusive; pass next_after_seq) and limit. Times are offsets from the recording's start (t, +mm:ss.s) alongside epoch ms (at_ms), moved onto Portals' clock by each participant's clock_offset_ms where it was measured; the output's timing field says which, and verbatim batches keep the device's clock. The output is capped at about 40,000 characters: a page can carry fewer batches than limit, and anything that did not fit is listed under omitted with the call that reads it (notesAfter continues the notes).`,
+      inputSchema: {
+        gameId: external_exports.string().describe("Web game the recording belongs to (from list_web_games)."),
+        recordingId: external_exports.string().describe("Recording to read (recording_id from list_playtest_recordings)."),
+        participant: external_exports.string().optional().describe(
+          `Read this participant's batches: their key from the overview's participants, their label (a repeated name is numbered, "Ana #2"), or their display name when only one participant has it.`
+        ),
+        afterSeq: external_exports.number().int().min(-1).optional().describe(
+          "With participant: return the batches after this seq (exclusive). Defaults to -1, the first batch; pass next_after_seq from the previous page."
+        ),
+        limit: external_exports.number().int().min(PLAYTEST_BATCH_PAGE.min).max(PLAYTEST_BATCH_PAGE.max).optional().describe(
+          `With participant: how many batches to fetch, ${PLAYTEST_BATCH_PAGE.min}\u2013${PLAYTEST_BATCH_PAGE.max} (default ${PLAYTEST_BATCH_PAGE.default}). A page of large batches is cut to fit the output size; next_after_seq continues from the last batch shown.`
+        ),
+        notesAfter: external_exports.number().optional().describe(
+          "Without participant: continue the notes after this time (epoch ms), from omitted.notes.notes_after in an earlier answer. Returns only the notes."
+        )
+      }
+    },
+    async ({ gameId: rawGameId, recordingId: rawRecordingId, participant: rawParticipant, afterSeq, limit, notesAfter }) => {
+      const action = "get_playtest_recording";
+      const gameId = rawGameId?.trim();
+      const recordingId = rawRecordingId?.trim();
+      if (!gameId) {
+        return errorResult(action, "GAME_ID_REQUIRED", "gameId is required.", "Nothing was read.", [
+          "Call list_web_games to find the gameId."
+        ]);
+      }
+      if (!recordingId) {
+        return errorResult(action, "RECORDING_ID_REQUIRED", "recordingId is required.", "Nothing was read.", [
+          `Call list_playtest_recordings with gameId ${gameId} to find the recording_id.`
+        ]);
+      }
+      const participantNeedle = rawParticipant?.trim() || void 0;
+      if (!participantNeedle && (afterSeq !== void 0 || limit !== void 0)) {
+        return errorResult(
+          action,
+          "PARTICIPANT_REQUIRED",
+          "afterSeq and limit page one participant's batches, so they need participant.",
+          "Nothing was read.",
+          ["Call without afterSeq and limit for the overview, then with participant set to a key from its participants."]
+        );
+      }
+      if (participantNeedle && notesAfter !== void 0) {
+        return errorResult(
+          action,
+          "ARGUMENT_CONFLICT",
+          "notesAfter continues the overview's notes and cannot be combined with participant.",
+          "Nothing was read.",
+          ["Pass participant for batches, or notesAfter for notes, not both."]
+        );
+      }
+      if (!isAuthenticated()) return playtestNotSignedIn(action);
+      try {
+        const now = Date.now();
+        const detail = await getPlaytestRecording(gameId, recordingId);
+        if (detail.recording.expiresAt <= now) {
+          return playtestError(action, describeExpired(gameId, detail.recording));
+        }
+        if (!participantNeedle) {
+          const report2 = notesAfter === void 0 ? reportRecordingOverview(detail, now) : reportNotesAfter(detail, notesAfter, now);
+          return successResult(action, report2.summary, report2.data, report2.nextSteps);
+        }
+        const match = findParticipant(detail, participantNeedle);
+        if (!match.participant) {
+          return errorResult(
+            action,
+            match.ambiguous ? "PARTICIPANT_AMBIGUOUS" : "PARTICIPANT_NOT_FOUND",
+            match.ambiguous ? `${match.choices.length} participants in recording ${recordingId} are named "${participantNeedle}" (one per tab or device they played in).` : `Recording ${recordingId} has no participant "${participantNeedle}".`,
+            "No batches were read.",
+            [match.ambiguous ? 'Pass one of their keys, or a numbered label such as "Name #2", as participant.' : "Pass a participant key from the list in details."],
+            { game_id: gameId, recording_id: recordingId, participants: match.choices }
+          );
+        }
+        const request = { afterSeq: afterSeq ?? -1, limit: limit ?? PLAYTEST_BATCH_PAGE.default };
+        const page = await listPlaytestBatches({
+          gameId,
+          recordingId,
+          participant: match.participant.key,
+          ...request
+        });
+        const report = reportParticipantBatches(detail, match.participant, page, request, now);
+        return successResult(action, report.summary, report.data, report.nextSteps);
+      } catch (error51) {
+        return playtestError(action, describePlaytestFailure(error51, { gameId, recordingId }));
       }
     }
   );
@@ -36357,7 +37186,7 @@ ${htmlSnippet}`,
         offset: external_exports.number().int().nonnegative().optional().describe("How many matching items to skip, for paging through a large catalog. Defaults to 0.")
       }
     },
-    async ({ source, search, type, limit, offset }) => {
+    async ({ source, search, type, limit, offset: offset2 }) => {
       try {
         const all = source === "free" ? (await listMarketplaceItems()).filter((item) => item.price === "free") : await listOwnedMarketplaceItems();
         const needle = search?.trim().toLowerCase() ?? "";
@@ -36372,7 +37201,7 @@ ${htmlSnippet}`,
           const key = item.type || "unknown";
           types[key] = (types[key] ?? 0) + 1;
         }
-        const start = offset ?? 0;
+        const start = offset2 ?? 0;
         const page = matching.slice(start, start + (limit ?? 25));
         const items = source === "free" ? page.map(describeFreeListing) : page.map(describeOwnedItem);
         const filtered = needle || typeFilter ? " matching the filters" : "";
