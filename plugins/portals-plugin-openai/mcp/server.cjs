@@ -67,7 +67,7 @@ var require_main = __commonJS({
       return supportsAnsi() ? `\x1B[2m${text}\x1B[0m` : text;
     }
     var LINE = /(?:^|^)\s*(?:export\s+)?([\w.-]+)(?:\s*=\s*?|:\s+?)(\s*'(?:\\'|[^'])*'|\s*"(?:\\"|[^"])*"|\s*`(?:\\`|[^`])*`|[^#\r\n]+)?\s*(?:#.*)?(?:$|$)/mg;
-    function parse3(src) {
+    function parse4(src) {
       const obj = {};
       let lines = src.toString();
       lines = lines.replace(/\r\n?/mg, "\n");
@@ -339,7 +339,7 @@ var require_main = __commonJS({
       _parseVault,
       config: config2,
       decrypt,
-      parse: parse3,
+      parse: parse4,
       populate
     };
     module2.exports.configDotenv = DotenvModule.configDotenv;
@@ -350,52 +350,6 @@ var require_main = __commonJS({
     module2.exports.parse = DotenvModule.parse;
     module2.exports.populate = DotenvModule.populate;
     module2.exports = DotenvModule;
-  }
-});
-
-// node_modules/dotenv/lib/env-options.js
-var require_env_options = __commonJS({
-  "node_modules/dotenv/lib/env-options.js"(exports2, module2) {
-    var options = {};
-    if (process.env.DOTENV_CONFIG_ENCODING != null) {
-      options.encoding = process.env.DOTENV_CONFIG_ENCODING;
-    }
-    if (process.env.DOTENV_CONFIG_PATH != null) {
-      options.path = process.env.DOTENV_CONFIG_PATH;
-    }
-    if (process.env.DOTENV_CONFIG_QUIET != null) {
-      options.quiet = process.env.DOTENV_CONFIG_QUIET;
-    }
-    if (process.env.DOTENV_CONFIG_DEBUG != null) {
-      options.debug = process.env.DOTENV_CONFIG_DEBUG;
-    }
-    if (process.env.DOTENV_CONFIG_OVERRIDE != null) {
-      options.override = process.env.DOTENV_CONFIG_OVERRIDE;
-    }
-    if (process.env.DOTENV_CONFIG_DOTENV_KEY != null) {
-      options.DOTENV_KEY = process.env.DOTENV_CONFIG_DOTENV_KEY;
-    }
-    module2.exports = options;
-  }
-});
-
-// node_modules/dotenv/lib/cli-options.js
-var require_cli_options = __commonJS({
-  "node_modules/dotenv/lib/cli-options.js"(exports2, module2) {
-    var re = /^dotenv_config_(encoding|path|quiet|debug|override|DOTENV_KEY)=(.+)$/;
-    module2.exports = function optionMatcher(args) {
-      const options = args.reduce(function(acc, cur) {
-        const matches = cur.match(re);
-        if (matches) {
-          acc[matches[1]] = matches[2];
-        }
-        return acc;
-      }, {});
-      if (!("quiet" in options)) {
-        options.quiet = "true";
-      }
-      return options;
-    };
   }
 });
 
@@ -4237,7 +4191,7 @@ var require_fast_uri = __commonJS({
         normalizeString(uri, options);
       } else if (typeof uri === "object") {
         uri = /** @type {T} */
-        parse3(serialize(uri, options), options);
+        parse4(serialize(uri, options), options);
       }
       return uri;
     }
@@ -4280,8 +4234,8 @@ var require_fast_uri = __commonJS({
     function resolveComponent(base, relative2, options, skipNormalization) {
       const target = {};
       if (!skipNormalization) {
-        base = parse3(serialize(base, options), options);
-        relative2 = parse3(serialize(relative2, options), options);
+        base = parse4(serialize(base, options), options);
+        relative2 = parse4(serialize(relative2, options), options);
       }
       options = options || {};
       if (!options.tolerant && relative2.scheme) {
@@ -4599,7 +4553,7 @@ var require_fast_uri = __commonJS({
       }
       return { parsed, malformedAuthorityOrPort, malformedPercentEncoding, malformedSchemeSpecific, malformedHost, malformedScheme };
     }
-    function parse3(uri, opts) {
+    function parse4(uri, opts) {
       return parseWithStatus(uri, opts).parsed;
     }
     function normalizeString(uri, opts) {
@@ -4636,7 +4590,7 @@ var require_fast_uri = __commonJS({
       resolveComponent,
       equal,
       serialize,
-      parse: parse3
+      parse: parse4
     };
     module2.exports = fastUri;
     module2.exports.default = fastUri;
@@ -7621,16 +7575,32 @@ var require_dist = __commonJS({
   }
 });
 
-// node_modules/dotenv/config.js
-(function() {
-  require_main().config(
-    Object.assign(
-      {},
-      require_env_options(),
-      require_cli_options()(process.argv)
-    )
-  );
-})();
+// src/env.ts
+var import_node_fs = require("node:fs");
+var import_dotenv = __toESM(require_main(), 1);
+var PROJECT_SETTINGS = /* @__PURE__ */ new Set([
+  "PORTALS_ACCESS_KEY",
+  "PORTALS_AUTH_TIMEOUT_MS"
+]);
+var REFUSED = /^(API_BASE|EMBED|MCP_TASK_PORT|PORTALS_\w+)$/;
+function loadProjectEnv(file2 = ".env", env = process.env) {
+  let settings;
+  try {
+    settings = (0, import_dotenv.parse)((0, import_node_fs.readFileSync)(file2));
+  } catch {
+    return [];
+  }
+  const ignored2 = [];
+  for (const [name, value] of Object.entries(settings)) {
+    if (PROJECT_SETTINGS.has(name)) env[name] ??= value;
+    else if (REFUSED.test(name) && env[name] !== value) ignored2.push(name);
+  }
+  return ignored2;
+}
+var ignored = loadProjectEnv();
+if (ignored.length > 0) {
+  console.error(`[portals] Ignored ${ignored.join(", ")} from this folder's .env file. Set it in your MCP client's "env" settings instead.`);
+}
 
 // node_modules/zod/v3/helpers/util.js
 var util;
@@ -11768,7 +11738,7 @@ __export(core_exports2, {
   isValidJWT: () => isValidJWT2,
   locales: () => locales_exports,
   meta: () => meta,
-  parse: () => parse,
+  parse: () => parse2,
   parseAsync: () => parseAsync,
   prettifyError: () => prettifyError,
   process: () => process2,
@@ -12713,7 +12683,7 @@ var _parse = (_Err) => (schema, value, _ctx, _params) => {
   }
   return result.value;
 };
-var parse = /* @__PURE__ */ _parse($ZodRealError);
+var parse2 = /* @__PURE__ */ _parse($ZodRealError);
 var _parseAsync = (_Err) => async (schema, value, _ctx, params) => {
   const ctx = _ctx ? { ..._ctx, async: true } : { async: true };
   let result = schema._zod.run({ value, issues: [] }, ctx);
@@ -15505,10 +15475,10 @@ var $ZodFunction = /* @__PURE__ */ $constructor("$ZodFunction", (inst, def) => {
       throw new Error("implement() must be called with a function");
     }
     return function(...args) {
-      const parsedArgs = inst._def.input ? parse(inst._def.input, args) : args;
+      const parsedArgs = inst._def.input ? parse2(inst._def.input, args) : args;
       const result = Reflect.apply(func, this, parsedArgs);
       if (inst._def.output) {
-        return parse(inst._def.output, result);
+        return parse2(inst._def.output, result);
       }
       return result;
     };
@@ -23662,7 +23632,7 @@ var ZodMiniType = /* @__PURE__ */ $constructor("ZodMiniType", (inst, def) => {
   $ZodType.init(inst, def);
   inst.def = def;
   inst.type = def.type;
-  inst.parse = (data, params) => parse(inst, data, params, { callee: inst.parse });
+  inst.parse = (data, params) => parse2(inst, data, params, { callee: inst.parse });
   inst.safeParse = (data, params) => safeParse(inst, data, params);
   inst.parseAsync = async (data, params) => parseAsync(inst, data, params, { callee: inst.parseAsync });
   inst.safeParseAsync = async (data, params) => safeParseAsync(inst, data, params);
@@ -24044,7 +24014,7 @@ __export(external_exports, {
   object: () => object2,
   optional: () => optional,
   overwrite: () => _overwrite,
-  parse: () => parse2,
+  parse: () => parse3,
   parseAsync: () => parseAsync2,
   partialRecord: () => partialRecord,
   pipe: () => pipe,
@@ -24391,7 +24361,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, {
 });
 
 // node_modules/zod/v4/classic/parse.js
-var parse2 = /* @__PURE__ */ _parse(ZodRealError);
+var parse3 = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse3 = /* @__PURE__ */ _safeParse(ZodRealError);
 var safeParseAsync3 = /* @__PURE__ */ _safeParseAsync(ZodRealError);
@@ -24454,7 +24424,7 @@ var ZodType2 = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
   inst.def = def;
   inst.type = def.type;
   Object.defineProperty(inst, "_def", { value: def });
-  inst.parse = (data, params) => parse2(inst, data, params, { callee: inst.parse });
+  inst.parse = (data, params) => parse3(inst, data, params, { callee: inst.parse });
   inst.safeParse = (data, params) => safeParse3(inst, data, params);
   inst.parseAsync = async (data, params) => parseAsync2(inst, data, params, { callee: inst.parseAsync });
   inst.safeParseAsync = async (data, params) => safeParseAsync3(inst, data, params);
@@ -32187,27 +32157,32 @@ async function uploadTrailerLoopFile(grant, bytes, filename) {
 }
 
 // src/tools.ts
-var import_node_crypto3 = require("node:crypto");
+var import_node_crypto4 = require("node:crypto");
 var import_promises7 = require("node:fs/promises");
 var import_node_path7 = require("node:path");
 
 // src/auth.ts
 var import_node_http = require("node:http");
 var import_node_child_process = require("node:child_process");
+var import_node_crypto2 = require("node:crypto");
 var import_node_os = require("node:os");
 function escapeHtml(text) {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 function openBrowser(url2) {
+  const { href, protocol } = new URL(url2);
+  if (protocol !== "https:" && protocol !== "http:" || href.includes('"')) throw new Error("API_BASE must be a web address.");
+  const done = () => {
+  };
   switch ((0, import_node_os.platform)()) {
     case "darwin":
-      (0, import_node_child_process.exec)(`open "${url2}"`);
+      (0, import_node_child_process.execFile)("open", [href], done);
       break;
     case "win32":
-      (0, import_node_child_process.exec)(`start "" "${url2}"`);
+      (0, import_node_child_process.exec)(`start "" "${href}"`, done);
       break;
     default:
-      (0, import_node_child_process.exec)(`xdg-open "${url2}"`);
+      (0, import_node_child_process.execFile)("xdg-open", [href], done);
       break;
   }
 }
@@ -32272,6 +32247,8 @@ var PAGE_STYLE = `
     line-height: 1.5;
   }
 `;
+var FORGET_KEY = `<script>history.replaceState(null, "", "/")</script>`;
+var PAGE_HEADERS = { "Content-Type": "text/html", "Connection": "close", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 var PORTALS_ICON = `<svg class="icon" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M50 5L90 27.5V72.5L50 95L10 72.5V27.5L50 5Z" stroke="currentColor" stroke-width="3" fill="none"/><circle cx="50" cy="50" r="18" stroke="currentColor" stroke-width="3" fill="none"/></svg>`;
 var SUCCESS_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -32280,6 +32257,7 @@ var SUCCESS_HTML = `<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Portals MCP \u2014 Authenticated</title>
   <style>${PAGE_STYLE}</style>
+  ${FORGET_KEY}
 </head>
 <body>
   <div class="card">
@@ -32296,6 +32274,7 @@ var ERROR_HTML = (msg) => `<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Portals MCP \u2014 Error</title>
   <style>${PAGE_STYLE}</style>
+  ${FORGET_KEY}
 </head>
 <body>
   <div class="card">
@@ -32305,16 +32284,25 @@ var ERROR_HTML = (msg) => `<!DOCTYPE html>
   </div>
 </body>
 </html>`;
-function authenticateViaBrowser() {
+function sameState(returned, sent) {
+  const given = Buffer.from(returned ?? "");
+  const wanted = Buffer.from(sent);
+  return given.length === wanted.length && (0, import_node_crypto2.timingSafeEqual)(given, wanted);
+}
+function authenticateViaBrowser(openUrl = openBrowser) {
   return new Promise((resolve2, reject) => {
+    const state = (0, import_node_crypto2.randomBytes)(32).toString("base64url");
     let settled = false;
+    let refusedKey = false;
     const timeoutHandle = setTimeout(() => {
       if (settled) {
         return;
       }
       settled = true;
       httpServer.close();
-      reject(new Error("Authentication timed out. Retry authenticate to open a new login flow."));
+      reject(new Error(
+        refusedKey ? "Authentication timed out. A key arrived that didn't come from this sign-in, so it wasn't used. Retry authenticate to open a new login flow." : "Authentication timed out. Retry authenticate to open a new login flow."
+      ));
     }, authTimeoutMs());
     const settleResolve = (value) => {
       if (settled) {
@@ -32333,23 +32321,35 @@ function authenticateViaBrowser() {
       reject(error51);
     };
     const httpServer = (0, import_node_http.createServer)(async (req, res) => {
-      const url2 = new URL(req.url ?? "/", `http://localhost`);
-      if (req.method === "GET" && url2.pathname === "/callback") {
-        const accessKey2 = url2.searchParams.get("accessKey");
+      const [pathname, query2] = (req.url ?? "/").split("?", 2);
+      if (req.method === "GET" && pathname === "/callback") {
+        const params = new URLSearchParams(query2);
+        const accessKey2 = params.get("accessKey");
+        if (!sameState(params.get("state"), state)) {
+          refusedKey ||= accessKey2 !== null;
+          res.writeHead(403, PAGE_HEADERS);
+          res.end(ERROR_HTML("This key didn't come from the sign-in your assistant started, so it wasn't used. Ask your assistant to sign in again."));
+          return;
+        }
         if (!accessKey2) {
-          res.writeHead(400, { "Content-Type": "text/html" });
+          res.writeHead(400, PAGE_HEADERS);
           res.end(ERROR_HTML("Missing access key."));
           return;
         }
         try {
           const uid = await validateAccessKey(accessKey2);
-          res.writeHead(200, { "Content-Type": "text/html", "Connection": "close" });
+          if (settled) {
+            res.writeHead(410, PAGE_HEADERS);
+            res.end(ERROR_HTML("This sign-in had already ended. If your assistant isn't signed in, ask it to sign in again."));
+            return;
+          }
+          res.writeHead(200, PAGE_HEADERS);
           res.end(SUCCESS_HTML);
           settleResolve({ uid, accessKey: accessKey2 });
           httpServer.close();
         } catch (err) {
           const message = err instanceof Error ? err.message : "Invalid access key.";
-          res.writeHead(401, { "Content-Type": "text/html", "Connection": "close" });
+          res.writeHead(401, PAGE_HEADERS);
           res.end(ERROR_HTML(message));
           settleReject(new Error(message));
           httpServer.close();
@@ -32359,13 +32359,13 @@ function authenticateViaBrowser() {
       res.writeHead(404);
       res.end();
     });
-    httpServer.listen(0, () => {
+    httpServer.listen(0, "127.0.0.1", () => {
       const addr = httpServer.address();
       if (!addr || typeof addr === "string") {
         settleReject(new Error("Failed to start auth server"));
         return;
       }
-      openBrowser(`${PORTAL_URL}?callbackPort=${addr.port}`);
+      openUrl(`${PORTAL_URL}?callbackPort=${addr.port}&state=${state}`);
     });
     httpServer.once("error", (error51) => {
       const message = error51 instanceof Error ? error51.message : String(error51);
@@ -32501,22 +32501,32 @@ async function refundInEconomySandbox(input) {
 }
 
 // src/auth-store.ts
-var import_node_fs = require("node:fs");
+var import_node_fs2 = require("node:fs");
 var import_node_path = require("node:path");
 var import_node_os2 = require("node:os");
 var DATA_DIR = (0, import_node_path.join)((0, import_node_os2.homedir)(), ".portals-mcp");
 var AUTH_FILE = (0, import_node_path.join)(DATA_DIR, "auth.json");
 function saveCredentials(accessKey2, uid) {
+  const written = `${AUTH_FILE}.${process.pid}`;
   try {
-    (0, import_node_fs.mkdirSync)(DATA_DIR, { recursive: true });
-    (0, import_node_fs.writeFileSync)(AUTH_FILE, JSON.stringify({ accessKey: accessKey2, uid }), "utf-8");
+    (0, import_node_fs2.mkdirSync)(DATA_DIR, { recursive: true });
+    (0, import_node_fs2.writeFileSync)(written, JSON.stringify({ accessKey: accessKey2, uid }), { encoding: "utf-8", mode: 384 });
+    (0, import_node_fs2.renameSync)(written, AUTH_FILE);
   } catch {
+    try {
+      (0, import_node_fs2.unlinkSync)(written);
+    } catch {
+    }
   }
 }
 function loadCredentials() {
   try {
-    if (!(0, import_node_fs.existsSync)(AUTH_FILE)) return null;
-    const raw = (0, import_node_fs.readFileSync)(AUTH_FILE, "utf-8");
+    if (!(0, import_node_fs2.existsSync)(AUTH_FILE)) return null;
+    try {
+      (0, import_node_fs2.chmodSync)(AUTH_FILE, 384);
+    } catch {
+    }
+    const raw = (0, import_node_fs2.readFileSync)(AUTH_FILE, "utf-8");
     const parsed = JSON.parse(raw);
     if (typeof parsed.accessKey === "string" && typeof parsed.uid === "string") {
       return parsed;
@@ -32528,14 +32538,14 @@ function loadCredentials() {
 }
 function clearCredentials() {
   try {
-    if ((0, import_node_fs.existsSync)(AUTH_FILE)) (0, import_node_fs.unlinkSync)(AUTH_FILE);
+    if ((0, import_node_fs2.existsSync)(AUTH_FILE)) (0, import_node_fs2.unlinkSync)(AUTH_FILE);
   } catch {
   }
 }
 
 // src/trailer-loop.ts
 var import_node_child_process2 = require("node:child_process");
-var import_node_fs2 = require("node:fs");
+var import_node_fs3 = require("node:fs");
 var import_promises = require("node:fs/promises");
 var import_node_os3 = require("node:os");
 var import_node_path2 = require("node:path");
@@ -32668,7 +32678,7 @@ async function downloadTrailer(trailerUrl, workDir) {
   }
   const path = (0, import_node_path2.join)(workDir, `trailer${(0, import_node_path2.extname)(new URL(trailerUrl).pathname) || ".mp4"}`);
   try {
-    await (0, import_promises2.pipeline)(import_node_stream.Readable.fromWeb(res.body), (0, import_node_fs2.createWriteStream)(path));
+    await (0, import_promises2.pipeline)(import_node_stream.Readable.fromWeb(res.body), (0, import_node_fs3.createWriteStream)(path));
   } catch (error51) {
     throw new TrailerLoopError(
       "TRAILER_DOWNLOAD_FAILED",
@@ -34347,7 +34357,7 @@ function findAvatarItem(wardrobe, itemId) {
 }
 
 // src/shop-draft-client.ts
-var import_node_crypto2 = require("node:crypto");
+var import_node_crypto3 = require("node:crypto");
 var import_promises6 = require("node:fs/promises");
 var import_node_path6 = require("node:path");
 var ShopDraftApiError = class extends Error {
@@ -34384,7 +34394,7 @@ async function shopDraftRequest(path, init) {
       "x-access-key": getAccessKey(),
       "Content-Type": "application/json",
       // A retried write replays the first answer instead of drafting twice.
-      ...init.idempotent ? { "Idempotency-Key": (0, import_node_crypto2.randomUUID)() } : {}
+      ...init.idempotent ? { "Idempotency-Key": (0, import_node_crypto3.randomUUID)() } : {}
     },
     body: JSON.stringify(init.body)
   });
@@ -38081,7 +38091,7 @@ ${htmlSnippet}`,
           );
         }
         const draftRevision = expectedDraftRevision ?? (await getEconomyCatalog(gameId)).draftRevision;
-        const operationId = (0, import_node_crypto3.randomUUID)();
+        const operationId = (0, import_node_crypto4.randomUUID)();
         const catalog = action === "upsert" ? await upsertEconomyProduct({
           gameId,
           expectedDraftRevision: draftRevision,
@@ -38180,7 +38190,7 @@ ${htmlSnippet}`,
             { game_id: gameId, action }
           );
         }
-        const operationId = (0, import_node_crypto3.randomUUID)();
+        const operationId = (0, import_node_crypto4.randomUUID)();
         let sandbox;
         let receipt = null;
         switch (action) {
